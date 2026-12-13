@@ -129,7 +129,8 @@ class S3Sync(
                 name = "settings.json",
                 content = json.encodeToString(settingsStore.settingsFlow.value.copy(assistants =
                     settingsStore.settingsFlow.value.assistants.map { it.copy(affectiveJevApiKey =
-                        me.rerere.rikkahub.data.ai.affect.JevKeyCipher.encrypt(it.affectiveJevApiKey)) }))
+                        me.rerere.rikkahub.data.ai.affect.JevKeyCipher.encrypt(it.affectiveJevApiKey)) },
+                    stackChanSetting = me.rerere.rikkahub.data.datastore.StackChanSetting()))
             )
 
             // Backup database files

@@ -35,6 +35,22 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 
+internal fun retainRecentCompletionNotes(progress: String): String {
+    val lines = progress.split("\n")
+    val completed = lines.mapIndexedNotNull { index, line ->
+        val timestamp = when {
+            line.startsWith("本次完成：") -> line.removePrefix("本次完成：")
+            line.startsWith("逾期补提完成：") -> line.removePrefix("逾期补提完成：")
+            else -> return@mapIndexedNotNull null
+        }
+        runCatching { java.time.OffsetDateTime.parse(timestamp).toInstant() }.getOrNull()?.let { index to it }
+    }
+    if (completed.size <= 3) return progress
+    val keep = completed.sortedByDescending { it.second }.take(3).map { it.first }.toSet()
+    val remove = completed.map { it.first }.filterNot { it in keep }.toSet()
+    return lines.filterIndexed { index, _ -> index !in remove }.joinToString("\n")
+}
+
 class DesireRepository(
     private val desireDao: DesireDao,
     private val json: Json = Json { ignoreUnknownKeys = true },
@@ -56,6 +72,7 @@ class DesireRepository(
                     (it.startedAt ?: it.scheduledAt) < nowMs - 15 * 60 * 1000L
             }
             .forEach { markRunInterrupted(it, nowMs) }
+        pruneOldAutonomousRuns(assistantId, nowMs = nowMs)
     }
 
     suspend fun markAutonomousRunsInterrupted(assistantId: String, nowMs: Long = System.currentTimeMillis()) {
@@ -64,13 +81,29 @@ class DesireRepository(
             .forEach { markRunInterrupted(it, nowMs) }
     }
 
+    suspend fun pruneOldAutonomousRuns(
+        assistantId: String,
+        maxRetained: Int = 500,
+        maxAgeMs: Long = 30 * 24 * 60 * 60 * 1000L,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val runs = desireDao.listAutonomousRuns(assistantId, 1000)
+        val finishedRuns = runs.filter { it.status !in setOf("running", "waiting") }
+        val expired = finishedRuns.filter {
+            (it.finishedAt ?: it.startedAt ?: it.scheduledAt) < nowMs - maxAgeMs
+        }
+        expired.forEach { desireDao.deleteAutonomousRun(it.id) }
+        val remaining = finishedRuns.filterNot { it.id in expired.map { e -> e.id }.toSet() }
+        if (remaining.size > maxRetained) {
+            remaining.drop(maxRetained).forEach { desireDao.deleteAutonomousRun(it.id) }
+        }
+    }
+
     private suspend fun markRunInterrupted(run: AutonomousWakeRunEntity, nowMs: Long) {
-        desireDao.upsertAutonomousRun(run.copy(
-            finishedAt = nowMs,
-            status = "interrupted",
-            errorText = "应用在本轮结束前被系统中断",
-            toolCallsJson = markInterruptedToolStepsUncertain(run.toolCallsJson),
-        ))
+        val toolCallsJson = markInterruptedToolStepsUncertain(run.toolCallsJson)
+        val uncertainKeys = AutonomousToolReplayPolicy.uncertainCallKeys(listOf(toolCallsJson))
+        mergeUncertainToolKeys(run.assistantId, uncertainKeys)
+        desireDao.deleteAutonomousRun(run.id)
     }
 
     suspend fun recordAutonomousToolStep(
@@ -96,6 +129,13 @@ class DesireRepository(
             })
         }
         saveAutonomousRun(run.copy(toolCallsJson = updated.toString()))
+        if (status == "result_uncertain" || status == "completed") {
+            updateUncertainToolKey(
+                assistantId = run.assistantId,
+                key = AutonomousToolReplayPolicy.key(toolName, input),
+                uncertain = status == "result_uncertain",
+            )
+        }
     }
 
     private fun markInterruptedToolStepsUncertain(toolCallsJson: String): String {
@@ -118,11 +158,50 @@ class DesireRepository(
 
     suspend fun getAutonomousRun(runId: String) = desireDao.getAutonomousRun(runId)
 
+    suspend fun deleteAutonomousRun(runId: String) = desireDao.deleteAutonomousRun(runId)
+
     suspend fun getAutonomousState(assistantId: String) = desireDao.getAutonomousState(assistantId)
 
     suspend fun saveAutonomousState(state: AutonomousWakeStateEntity) = desireDao.upsertAutonomousState(state)
 
-    suspend fun listAutonomousItems(assistantId: String) = desireDao.listActiveAutonomousItems(assistantId)
+    suspend fun setAutonomousThought(assistantId: String, thought: String) =
+        desireDao.setAutonomousThought(assistantId, thought, System.currentTimeMillis())
+
+    suspend fun setLatestAutonomousRun(assistantId: String, runId: String, nowMs: Long) =
+        desireDao.setLatestAutonomousRun(assistantId, runId, nowMs)
+
+    suspend fun mergeUncertainToolKeys(assistantId: String, keys: Set<String>) {
+        if (keys.isEmpty()) return
+        desireDao.changeUncertainToolKeys(assistantId, keys, emptySet(), System.currentTimeMillis())
+    }
+
+    suspend fun clearUncertainToolKey(assistantId: String, key: String) {
+        updateUncertainToolKey(assistantId, key, false)
+    }
+
+    private suspend fun updateUncertainToolKey(assistantId: String, key: String, uncertain: Boolean) {
+        desireDao.changeUncertainToolKeys(assistantId, if (uncertain) setOf(key) else emptySet(),
+            if (uncertain) emptySet() else setOf(key), System.currentTimeMillis())
+    }
+
+    suspend fun listAutonomousItems(assistantId: String) = desireDao.listActiveAutonomousItems(assistantId).mapNotNull { item ->
+        val progress = if (item.recurrenceType != "none") retainRecentCompletionNotes(item.progress) else item.progress
+        if (progress == item.progress) item
+        else if (desireDao.trimAutonomousItemProgress(assistantId, item.id, item.progress, progress) > 0) {
+            item.copy(progress = progress)
+        } else {
+            desireDao.getAutonomousItem(assistantId, item.id)?.takeIf { it.status == "active" }
+        }
+    }
+
+    suspend fun listManageableAutonomousItems(assistantId: String) =
+        desireDao.listManageableAutonomousItems(assistantId)
+
+    suspend fun setAutonomousItemEnabledManually(assistantId: String, id: String, enabled: Boolean) {
+        val status = if (enabled) "active" else "paused"
+        val previousStatus = if (enabled) "paused" else "active"
+        desireDao.setAutonomousItemStatus(assistantId, id, status, System.currentTimeMillis(), previousStatus)
+    }
 
     suspend fun listRecentAutonomousItems(assistantId: String, limit: Int = 50) = desireDao.listRecentAutonomousItems(assistantId, limit)
 
@@ -157,33 +236,56 @@ class DesireRepository(
         assistantId: String,
         id: String,
         content: String,
-        resumeAt: String?,
+        resumeAt: String? = null,
         progress: String = "",
+        recurrenceType: String = "none",
+        recurrenceDayOfWeek: Int? = null,
+        recurrenceTime: String? = null,
     ): AutonomousItemEntity {
         require(content.isNotBlank()) { "事项内容不能为空" }
-        validateResumeAt(resumeAt)
+        validateRecurrence(recurrenceType, recurrenceDayOfWeek, recurrenceTime)
+        val dueAt = nextRecurrenceAt(recurrenceType, recurrenceDayOfWeek, recurrenceTime, System.currentTimeMillis())
+        validateResumeAt(dueAt)
         val now = System.currentTimeMillis()
         return AutonomousItemEntity(
             id = id,
             assistantId = assistantId,
             content = content,
             progress = progress,
-            resumeAt = resumeAt,
+            resumeAt = dueAt,
+            recurrenceType = recurrenceType,
+            recurrenceDayOfWeek = recurrenceDayOfWeek,
+            recurrenceTime = recurrenceTime,
             createdAt = now,
             updatedAt = now,
         )
             .also { desireDao.upsertAutonomousItem(it) }
     }
 
-    suspend fun createChatAutonomousItem(assistantId: String, content: String, resumeAt: String?): Pair<AutonomousItemEntity, Boolean> =
+    suspend fun createChatAutonomousItem(
+        assistantId: String,
+        content: String,
+        resumeAt: String? = null,
+        recurrenceType: String = "none",
+        recurrenceDayOfWeek: Int? = null,
+        recurrenceTime: String? = null,
+    ): Pair<AutonomousItemEntity, Boolean> =
         getLock(assistantId).withLock {
             val normalizedContent = content.trim().replace(Regex("\\s+"), " ")
             require(normalizedContent.isNotBlank()) { "事项内容不能为空" }
-            val existing = listAutonomousItems(assistantId).firstOrNull {
+            val existing = listManageableAutonomousItems(assistantId).firstOrNull {
                 it.content.trim().replace(Regex("\\s+"), " ") == normalizedContent
             }
             if (existing != null) existing to true
-            else createAutonomousItem(assistantId, kotlin.uuid.Uuid.random().toString(), content.trim(), resumeAt) to false
+            else createAutonomousItem(
+                assistantId = assistantId,
+                id = kotlin.uuid.Uuid.random().toString(),
+                content = content.trim(),
+                resumeAt = null,
+                recurrenceType = recurrenceType,
+                recurrenceDayOfWeek = recurrenceDayOfWeek,
+                recurrenceTime = recurrenceTime,
+            ) to false
         }
 
     suspend fun updateAutonomousItem(
@@ -191,27 +293,81 @@ class DesireRepository(
         id: String,
         content: String?,
         progress: String?,
-        resumeAt: String?,
-        updateResumeAt: Boolean,
+        resumeAt: String? = null,
+        updateResumeAt: Boolean = false,
+        recurrenceType: String? = null,
+        recurrenceDayOfWeek: Int? = null,
+        recurrenceTime: String? = null,
+        allowPaused: Boolean = false,
     ): AutonomousItemEntity {
-        val old = desireDao.getAutonomousItem(assistantId, id)?.takeIf { it.status == "active" }
+        val old = desireDao.getAutonomousItem(assistantId, id)?.takeIf {
+            it.status == "active" || (allowPaused && it.status == "paused")
+        }
             ?: error("活动事项不存在: $id")
-        val nextResumeAt = if (updateResumeAt) resumeAt else old.resumeAt
-        validateResumeAt(nextResumeAt)
+        val nextType = recurrenceType ?: old.recurrenceType
+        val nextDay = recurrenceDayOfWeek ?: old.recurrenceDayOfWeek
+        val nextTime = recurrenceTime ?: old.recurrenceTime
+        validateRecurrence(nextType, nextDay, nextTime)
+        val recurrenceChanged = nextType != old.recurrenceType ||
+            nextDay != old.recurrenceDayOfWeek || nextTime != old.recurrenceTime
+        val dueAt = if (recurrenceChanged || updateResumeAt) {
+            nextRecurrenceAt(nextType, nextDay, nextTime, System.currentTimeMillis())
+        } else {
+            old.resumeAt?.takeIf { parseTimeRange(nextTime) != null }
+                ?: nextRecurrenceAt(nextType, nextDay, nextTime, System.currentTimeMillis())
+        }
+        validateResumeAt(dueAt)
+        val completionNote = progress?.let { untimedDailyCompletionNote(old, System.currentTimeMillis()) }
         val updated = old.copy(
             content = content?.takeIf { it.isNotBlank() } ?: old.content,
-            progress = progress ?: old.progress,
-            resumeAt = nextResumeAt,
+            progress = if (progress != null && completionNote != null && completionNote !in progress.lineSequence()) {
+                listOf(progress, completionNote).filter { it.isNotBlank() }.joinToString("\n")
+            } else {
+                progress ?: old.progress
+            },
+            resumeAt = dueAt,
+            recurrenceType = nextType,
+            recurrenceDayOfWeek = nextDay,
+            recurrenceTime = nextTime,
             updatedAt = System.currentTimeMillis(),
         )
-        desireDao.upsertAutonomousItem(updated)
+        check(desireDao.replaceAutonomousItem(old, updated)) { "事项已变化，请重试" }
         return updated
     }
 
-    suspend fun setAutonomousItemStatus(assistantId: String, id: String, status: String) {
+    fun isUntimedDailyItemCompleted(item: AutonomousItemEntity, nowMs: Long): Boolean =
+        untimedDailyCompletionNote(item, nowMs) != null
+
+    private fun untimedDailyCompletionNote(item: AutonomousItemEntity, nowMs: Long): String? {
+        if (item.recurrenceType != "daily" || !item.recurrenceTime.isNullOrBlank()) return null
+        val zone = ZoneId.systemDefault()
+        val cutoff = getCycleDeadlineMs("daily", nowMs, zone)
+        return item.progress.lineSequence().firstOrNull { line ->
+            val timestamp = line.removePrefix("本次完成：")
+            val completedAt = if (timestamp != line) parseResumeAt(timestamp)?.toEpochMilli() else null
+            completedAt != null && completedAt <= nowMs && getCycleDeadlineMs("daily", completedAt, zone) == cutoff
+        }
+    }
+
+    suspend fun setAutonomousItemStatus(assistantId: String, id: String, status: String, allowPaused: Boolean = false) {
         require(status == "completed" || status == "cancelled")
-        check(desireDao.setAutonomousItemStatus(assistantId, id, status, System.currentTimeMillis()) > 0) {
-            "活动事项不存在: $id"
+        val item = desireDao.getAutonomousItem(assistantId, id)?.takeIf {
+            it.status == "active" || (allowPaused && status == "cancelled" && it.status == "paused")
+        }
+            ?: error("活动事项不存在: $id")
+        val now = System.currentTimeMillis()
+        if (status == "completed" && item.recurrenceType != "none") {
+            if (isUntimedDailyItemCompleted(item, now)) return
+            val currentWindow = getItemTimeWindow(item, now)
+            val deadline = currentWindow?.endMs?.let { getCycleDeadlineMs(item.recurrenceType, it) } ?: now
+            val baseAfterMs = maxOf(now, currentWindow?.endMs ?: now, deadline)
+            desireDao.replaceAutonomousItem(item, item.copy(
+                progress = retainRecentCompletionNotes(listOf(item.progress, "本次完成：${nowIso()}").filter { it.isNotBlank() }.joinToString("\n")),
+                resumeAt = nextRecurrenceAt(item.recurrenceType, item.recurrenceDayOfWeek, item.recurrenceTime, baseAfterMs),
+                updatedAt = now,
+            ))
+        } else {
+            check(desireDao.setAutonomousItemStatus(assistantId, id, status, now, item.status) > 0) { "活动事项不存在: $id" }
         }
     }
 
@@ -221,14 +377,49 @@ class DesireRepository(
         source: String,
         reason: String,
         nowMs: Long = System.currentTimeMillis(),
+        notBeforeAt: Long = nowMs,
+        itemNotBeforeAt: Long = nowMs,
+        requestedAutonomousAt: Long? = null,
     ): AutonomousWakePlanEntity {
-        val itemAt = listAutonomousItems(assistantId).mapNotNull { item ->
+        val activeItems = listAutonomousItems(assistantId)
+        val itemWindows = activeItems.mapNotNull { item ->
+            getItemTimeWindow(item, nowMs)
+        }
+        val itemDueAt = activeItems.mapNotNull { item ->
             item.resumeAt?.let(::parseResumeAt)?.toEpochMilli()
-        }.filter { it > nowMs }.minOrNull()
-        return desireDao.replaceScheduledWakePlan(assistantId, autonomousAt, itemAt, source, reason, nowMs)
+        }
+        val decision = AutonomousWakePolicy.decide(
+            endedAt = nowMs,
+            defaultDelayMinutes = 60,
+            suggestedDelayMinutes = ((autonomousAt - nowMs) / 60_000L).toInt().coerceAtLeast(15),
+            suggestedReason = reason,
+            itemDueAt = itemDueAt,
+            itemWindows = itemWindows,
+            exactAutonomousAt = autonomousAt,
+            autonomousSource = source,
+        )
+        return desireDao.replaceScheduledWakePlan(
+            assistantId = assistantId,
+            autonomousAt = decision.autonomousCandidateAt,
+            itemAt = decision.itemCandidateAt,
+            source = decision.source,
+            reason = decision.reason,
+            nowMs = nowMs,
+            notBeforeAt = maxOf(notBeforeAt, itemNotBeforeAt),
+            requestedAutonomousAt = requestedAutonomousAt,
+            autonomousSource = source,
+        )
     }
 
-    suspend fun getWakePlan(assistantId: String) = desireDao.getWakePlan(assistantId)
+    suspend fun getWakePlan(assistantId: String) = desireDao.getWakePlan(assistantId)?.let { plan ->
+        plan.copy(reason = normalizeWakePlanReason(plan.reason))
+    }
+
+    suspend fun deferWakePlanForUserMessage(
+        assistantId: String,
+        notBeforeAt: Long,
+        nowMs: Long,
+    ) = desireDao.deferWakePlanForUserMessage(assistantId, notBeforeAt, nowMs)
 
     suspend fun claimWakePlan(assistantId: String, version: Long, nowMs: Long) =
         desireDao.claimWakePlan(assistantId, version, nowMs) > 0
@@ -241,8 +432,11 @@ class DesireRepository(
         reason: String,
         retryAt: Long? = null,
         nowMs: Long = System.currentTimeMillis(),
+        notBeforeAt: Long = nowMs,
+        autonomousSource: String? = null,
     ) = desireDao.finishAutonomousWakePlan(
-        assistantId, expectedVersion, proposedAutonomousAt, source, reason, retryAt, nowMs,
+        assistantId, expectedVersion, proposedAutonomousAt, source, reason, retryAt, nowMs, notBeforeAt,
+        autonomousSource = autonomousSource,
     )
 
     suspend fun cancelWakePlan(assistantId: String, nowMs: Long = System.currentTimeMillis()) =
@@ -258,28 +452,255 @@ class DesireRepository(
 
     suspend fun getLastAutonomousShare(assistantId: String) = desireDao.getLastAutonomousShare(assistantId)
 
-    suspend fun postponeExpiredItems(assistantId: String, nowMs: Long = System.currentTimeMillis()): Int {
-        var count = 0
-        listAutonomousItems(assistantId).filter { item ->
-            item.resumeAt?.let(::parseResumeAt)?.toEpochMilli()?.let { it <= nowMs } == true
-        }.forEach { item ->
-            desireDao.upsertAutonomousItem(item.copy(
-                resumeAt = java.time.Instant.ofEpochMilli(nowMs + 15 * 60 * 1000L)
-                    .atZone(ZoneId.systemDefault()).format(isoFormatter),
-                updatedAt = nowMs,
-            ))
-            count++
+    suspend fun settleInjectedDueItems(
+        assistantId: String,
+        targetItemIds: Set<String>,
+        deliveredMessage: String,
+        toolLog: String = "",
+        deliveredItemIds: Set<String> = emptySet(),
+        nextWakeDelayMinutes: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int {
+        if (targetItemIds.isEmpty()) return 0
+        var settledCount = 0
+        val activeItems = listAutonomousItems(assistantId)
+        val targetItems = activeItems.filter { it.id in targetItemIds }
+
+        for (item in targetItems) {
+            if (isUntimedDailyItemCompleted(item, nowMs)) continue
+            val currentResumeAt = item.resumeAt?.let { parseResumeAt(it)?.toEpochMilli() }
+            val refMs = currentResumeAt ?: nowMs
+            val currentWindow = getItemTimeWindow(item, refMs)
+            val inWindow = currentWindow?.let { nowMs in (it.startMs - 30 * 60_000L)..(it.endMs + 30 * 60_000L) } == true
+            val cycleDeadlineMs = currentWindow?.endMs?.let { getCycleDeadlineMs(item.recurrenceType, it) }
+            val isOverdue = currentWindow != null && cycleDeadlineMs != null &&
+                nowMs > (currentWindow.endMs + 30 * 60_000L) && nowMs < cycleDeadlineMs
+
+            // 若事项已被显式推迟到未来的时间（且当前未在时段内合流执行），说明已被明确改期，跳过自动结算
+            if (!inWindow && !isOverdue && currentResumeAt != null && currentResumeAt > nowMs + 60_000L) {
+                continue
+            }
+
+            val isDelivered = AutonomousItemDeliveryChecker.isItemDelivered(
+                item = item,
+                deliveredMessage = deliveredMessage,
+                deliveredItemIds = deliveredItemIds,
+                toolLog = toolLog,
+            )
+
+            if (isDelivered) {
+                val settled = if (item.recurrenceType != "none") {
+                    val deadline = cycleDeadlineMs ?: maxOf(nowMs, currentWindow?.endMs ?: nowMs)
+                    val baseAfterMs = maxOf(nowMs, currentWindow?.endMs ?: nowMs, deadline)
+                    val completedAt = Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault()).format(isoFormatter)
+                    val completeNote = if (isOverdue) "逾期补提完成：$completedAt" else "本次完成：$completedAt"
+                    desireDao.replaceAutonomousItem(item, item.copy(
+                        progress = retainRecentCompletionNotes(listOf(item.progress, completeNote).filter { it.isNotBlank() }.joinToString("\n")),
+                        resumeAt = nextRecurrenceAt(item.recurrenceType, item.recurrenceDayOfWeek, item.recurrenceTime, baseAfterMs),
+                        updatedAt = nowMs,
+                    ))
+                } else {
+                    desireDao.replaceAutonomousItem(item, item.copy(status = "completed", updatedAt = nowMs))
+                }
+                if (settled) settledCount++
+            } else {
+                val delayMinutes = nextWakeDelayMinutes.coerceIn(15, 240)
+                val postponeUntil = nowMs + delayMinutes * 60 * 1000L
+                val isOverCycle = cycleDeadlineMs != null && (nowMs >= cycleDeadlineMs || postponeUntil >= cycleDeadlineMs)
+
+                if (isOverCycle && item.recurrenceType != "none") {
+                    val baseAfter = maxOf(nowMs, cycleDeadlineMs)
+                    val nextResume = nextRecurrenceAt(item.recurrenceType, item.recurrenceDayOfWeek, item.recurrenceTime, baseAfter)
+                    val note = "本周期已截止未达成，流转至下一周期"
+                    val updatedProgress = if (item.progress.endsWith(note)) {
+                        item.progress
+                    } else {
+                        listOf(item.progress, note).filter { it.isNotBlank() }.joinToString("\n")
+                    }
+                    desireDao.replaceAutonomousItem(item, item.copy(
+                        resumeAt = nextResume,
+                        progress = updatedProgress,
+                        updatedAt = nowMs,
+                    ))
+                } else {
+                    val nextResumeAt = java.time.Instant.ofEpochMilli(postponeUntil)
+                        .atZone(ZoneId.systemDefault()).format(isoFormatter)
+                    val postponeNote = if (item.recurrenceType != "none") {
+                        if (isOverdue || (currentWindow != null && postponeUntil > (currentWindow.endMs + 30 * 60_000L))) {
+                            "时段已过，待补提"
+                        } else {
+                            "本轮循环事项未实际完成，顺延重试"
+                        }
+                    } else {
+                        "本轮未提及，顺延至下次唤醒"
+                    }
+                    val updatedProgress = if (item.progress.endsWith(postponeNote)) {
+                        item.progress
+                    } else {
+                        listOf(item.progress, postponeNote).filter { it.isNotBlank() }.joinToString("\n")
+                    }
+                    desireDao.replaceAutonomousItem(item, item.copy(
+                        resumeAt = nextResumeAt,
+                        progress = updatedProgress,
+                        updatedAt = nowMs,
+                    ))
+                }
+            }
         }
-        return count
+        return settledCount
+    }
+
+    fun getCycleDeadlineMs(
+        recurrenceType: String,
+        windowEndMs: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Long {
+        val endDateTime = Instant.ofEpochMilli(windowEndMs).atZone(zone)
+        return when (recurrenceType) {
+            "daily" -> {
+                // 次日凌晨 04:00 作息日界：取严格晚于 windowEndMs 的第一个 04:00
+                var cutoff = endDateTime.toLocalDate().atTime(4, 0).atZone(zone)
+                if (!cutoff.toInstant().isAfter(Instant.ofEpochMilli(windowEndMs))) {
+                    cutoff = cutoff.plusDays(1)
+                }
+                cutoff.toInstant().toEpochMilli()
+            }
+            "weekly" -> {
+                // 周末有效：持续至周日夜间跨周（下周一凌晨 04:00）
+                // 取严格晚于 windowEndMs 的第一个周一 04:00
+                var cutoff = endDateTime.toLocalDate()
+                    .with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.MONDAY))
+                    .atTime(4, 0).atZone(zone)
+                if (!cutoff.toInstant().isAfter(Instant.ofEpochMilli(windowEndMs))) {
+                    cutoff = cutoff.plusWeeks(1)
+                }
+                cutoff.toInstant().toEpochMilli()
+            }
+            else -> Long.MAX_VALUE
+        }
     }
 
     private fun validateResumeAt(value: String?) {
-        if (value != null) require(runCatching { parseResumeAt(value) }.isSuccess) {
+        if (value != null) require(parseResumeAt(value) != null) {
             "resume_at 必须是带时区的 ISO-8601 时间"
         }
     }
 
-    private fun parseResumeAt(value: String) = java.time.OffsetDateTime.parse(value).toInstant()
+    fun parseTimeRange(time: String?): Pair<java.time.LocalTime, java.time.LocalTime>? {
+        if (time.isNullOrBlank()) return null
+        val parts = time.split('-', '~')
+        if (parts.size != 2) return null
+        val start = runCatching { java.time.LocalTime.parse(parts[0].trim()) }.getOrNull() ?: return null
+        val end = runCatching { java.time.LocalTime.parse(parts[1].trim()) }.getOrNull() ?: return null
+        if (start == end) return null
+        return start to end
+    }
+
+    private fun validateRecurrence(type: String, dayOfWeek: Int?, time: String?) {
+        require(type in setOf("none", "daily", "weekly")) { "重复周期无效" }
+        if (!time.isNullOrBlank()) {
+            require(parseTimeRange(time) != null) { "事项仅支持设置时段范围（如 19:00-20:30），不支持设置具体时间点" }
+        }
+        if (type == "weekly") require(dayOfWeek != null && dayOfWeek in 1..7) { "每周事项需要星期几（1至7）" }
+    }
+
+    fun getItemTimeWindow(item: AutonomousItemEntity, nowMs: Long): ItemWindowSpec? {
+        val time = item.recurrenceTime?.takeIf { it.isNotBlank() } ?: return null
+        val range = parseTimeRange(time) ?: return null
+        val (startLocal, endLocal) = range
+        if (startLocal == endLocal) return null
+
+        val zone = ZoneId.systemDefault()
+        val now = Instant.ofEpochMilli(nowMs).atZone(zone)
+        val isOvernight = endLocal.isBefore(startLocal)
+
+        val startDate = when (item.recurrenceType) {
+            "weekly" -> {
+                val validDay = item.recurrenceDayOfWeek?.takeIf { it in 1..7 } ?: 1
+                val cycleMonday = if (now.dayOfWeek == java.time.DayOfWeek.MONDAY && now.toLocalTime().isBefore(java.time.LocalTime.of(4, 0))) {
+                    now.toLocalDate().minusWeeks(1).with(java.time.DayOfWeek.MONDAY)
+                } else {
+                    now.toLocalDate().with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+                }
+                cycleMonday.plusDays((validDay - 1).toLong())
+            }
+            else -> {
+                val isEarlyMorning = now.toLocalTime().isBefore(java.time.LocalTime.of(4, 0))
+                if (isOvernight && now.toLocalTime().isBefore(endLocal)) {
+                    now.toLocalDate().minusDays(1)
+                } else if (isEarlyMorning && startLocal.isAfter(java.time.LocalTime.of(4, 0))) {
+                    now.toLocalDate().minusDays(1)
+                } else {
+                    now.toLocalDate()
+                }
+            }
+        }
+
+        var candidateStart = startDate.atTime(startLocal).atZone(zone)
+        var candidateEnd = (if (isOvernight) startDate.plusDays(1) else startDate).atTime(endLocal).atZone(zone)
+
+        val candidateEndMs = candidateEnd.toInstant().toEpochMilli()
+        val deadlineMs = getCycleDeadlineMs(item.recurrenceType, candidateEndMs, zone)
+        val resumeAtMs = item.resumeAt?.let { parseResumeAt(it)?.toEpochMilli() }
+        val alreadyAdvancedToNextCycle = resumeAtMs != null && resumeAtMs >= deadlineMs
+
+        if (item.recurrenceType != "none" && (nowMs >= deadlineMs || alreadyAdvancedToNextCycle)) {
+            val daysToAdd = if (item.recurrenceType == "weekly") 7L else 1L
+            candidateStart = candidateStart.plusDays(daysToAdd)
+            candidateEnd = candidateEnd.plusDays(daysToAdd)
+        }
+        return ItemWindowSpec(
+            startMs = candidateStart.toInstant().toEpochMilli(),
+            endMs = candidateEnd.toInstant().toEpochMilli(),
+            description = item.content,
+        )
+    }
+
+    private fun nextRecurrenceAt(type: String, dayOfWeek: Int?, time: String?, afterMs: Long): String? {
+        val timeRange = parseTimeRange(time) ?: return null
+        val (startLocal, endLocal) = timeRange
+        val zone = ZoneId.systemDefault()
+        val now = Instant.ofEpochMilli(afterMs + 60_000L).atZone(zone)
+        val isOvernight = endLocal.isBefore(startLocal)
+
+        val baseDate = if (isOvernight && now.toLocalTime().isBefore(endLocal)) {
+            now.toLocalDate().minusDays(1)
+        } else {
+            now.toLocalDate()
+        }
+
+        var startDate = baseDate
+        if (type == "weekly") {
+            val validDay = dayOfWeek?.takeIf { it in 1..7 } ?: 1
+            val target = java.time.DayOfWeek.of(validDay)
+            startDate = startDate.with(java.time.temporal.TemporalAdjusters.nextOrSame(target))
+        }
+
+        var candidateStart = startDate.atTime(startLocal).atZone(zone)
+        var candidateEnd = (if (isOvernight) startDate.plusDays(1) else startDate).atTime(endLocal).atZone(zone)
+
+        if (!candidateEnd.isAfter(now)) {
+            val daysToAdd = if (type == "daily") 1L else if (type == "weekly") 7L else 1L
+            candidateStart = candidateStart.plusDays(daysToAdd)
+            candidateEnd = candidateEnd.plusDays(daysToAdd)
+        }
+
+        val startMs = candidateStart.toInstant().toEpochMilli()
+        val endMs = candidateEnd.toInstant().toEpochMilli()
+        val earliestMs = maxOf(afterMs + 60_000L, startMs)
+        val earliestMin = ((earliestMs + 59_999L) / 60_000L) * 60_000L
+        val endMin = (endMs / 60_000L) * 60_000L
+        val chosenMs = if (earliestMin >= endMin) endMin else {
+            val diffMin = (endMin - earliestMin) / 60_000L
+            earliestMin + (0..diffMin).random() * 60_000L
+        }
+        return Instant.ofEpochMilli(chosenMs).atZone(zone).toOffsetDateTime().format(isoFormatter)
+    }
+
+    fun parseResumeAt(value: String): Instant? =
+        runCatching { java.time.OffsetDateTime.parse(value).toInstant() }
+            .recoverCatching { java.time.Instant.parse(value) }
+            .getOrNull()
 
     private val assistantLocks = ConcurrentHashMap<String, Mutex>()
 

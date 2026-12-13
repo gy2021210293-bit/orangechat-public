@@ -7,14 +7,18 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
@@ -33,6 +37,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.adaptive.currentWindowDpSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,8 +45,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,9 +65,18 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dokar.sonner.ToastType
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import java.time.Duration
+import java.time.ZonedDateTime
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Model
@@ -62,14 +86,13 @@ import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.LeftToRightListBullet
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.hugeicons.stroke.MessageAdd01
-import me.rerere.hugeicons.stroke.Voice
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
-import me.rerere.rikkahub.data.datastore.getCurrentChatModel
 import me.rerere.rikkahub.data.ai.toUserStickerMessage
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
@@ -83,12 +106,18 @@ import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.ui.hooks.EditStateContent
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.pages.share.handler.SharedPostDraftClearRegistry
+import me.rerere.rikkahub.ui.theme.LocalWallpaperBlurBackdrop
+import me.rerere.rikkahub.ui.theme.WallpaperBlurBackdropState
 import me.rerere.rikkahub.utils.base64Decode
 import me.rerere.rikkahub.utils.navigateToChatPage
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.ui.theme.ChatFrostedAlertDialog
+import me.rerere.rikkahub.ui.theme.LocalChatCrystalGlass
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.rikkahub.ui.theme.chatCrystalGlassLight
 
 @Composable
 fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, autoStartVoice: Boolean = false) {
@@ -111,7 +140,6 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
-
     // Handle back press when drawer is open
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch {
@@ -132,6 +160,30 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
 
     val inputState = vm.inputState
     val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, vm) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var checkedDay: java.time.LocalDate? = null
+            while (true) {
+                val now = ZonedDateTime.now()
+                val day = now.toLocalDate()
+                if (day != checkedDay) {
+                    try {
+                        vm.recordCalendarDay(day)
+                        checkedDay = day
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        android.util.Log.w("ChatPage", "Unable to record calendar day", error)
+                    }
+                }
+                val current = ZonedDateTime.now()
+                val midnight = current.toLocalDate().plusDays(1).atStartOfDay(current.zone)
+                delay(if (current.toLocalDate() != day) 1L else
+                    Duration.between(current, midnight).toMillis().coerceIn(1L, 60_000L))
+            }
+        }
+    }
+
     androidx.compose.runtime.DisposableEffect(lifecycleOwner, vm) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && SharedPostDraftClearRegistry.consume(conversation.id.toString())) {
@@ -171,6 +223,9 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
     }
 
     val chatListState = rememberLazyListState()
+    val drawerScrimAlpha = if (setting.displaySetting.enableBlurEffect ||
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    ) 0.14f else 0.32f
     LaunchedEffect(nodeId, conversation.messageNodes.size) {
         if (!vm.chatListInitialized && conversation.messageNodes.isNotEmpty()) {
             if (nodeId != null) {
@@ -185,70 +240,76 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
         }
     }
 
-    when {
-        isBigScreen -> {
-            PermanentNavigationDrawer(
-                drawerContent = {
-                    ChatDrawerContent(
+    Box(modifier = Modifier.fillMaxSize()) {
+        when {
+            isBigScreen -> {
+                PermanentNavigationDrawer(
+                    drawerContent = {
+                        ChatDrawerContent(
+                            navController = navController,
+                            vm = vm,
+                            settings = setting,
+                        )
+                    }
+                ) {
+                    ChatPageContent(
+                        inputState = inputState,
+                        loadingJob = loadingJob,
+                        processingStatus = processingStatus,
+                        setting = setting,
+                        conversation = conversation,
+                        drawerState = drawerState,
                         navController = navController,
                         vm = vm,
-                        settings = setting
+                        chatListState = chatListState,
+                        enableWebSearch = enableWebSearch,
+                        currentChatModel = currentChatModel,
+                        bigScreen = true,
+                        autoStartVoice = autoStartVoice,
+                        errors = errors,
+                        onDismissError = { vm.dismissError(it) },
+                        onClearAllErrors = { vm.clearAllErrors() },
                     )
                 }
-            ) {
-                ChatPageContent(
-                    inputState = inputState,
-                    loadingJob = loadingJob,
-                    processingStatus = processingStatus,
-                    setting = setting,
-                    conversation = conversation,
-                    drawerState = drawerState,
-                    navController = navController,
-                    vm = vm,
-                    chatListState = chatListState,
-                    enableWebSearch = enableWebSearch,
-                    currentChatModel = currentChatModel,
-                    bigScreen = true,
-                    autoStartVoice = autoStartVoice,
-                    errors = errors,
-                    onDismissError = { vm.dismissError(it) },
-                    onClearAllErrors = { vm.clearAllErrors() },
-                )
             }
-        }
 
-        else -> {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                drawerContent = {
-                    ChatDrawerContent(
+            else -> {
+                ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    gesturesEnabled = true,
+                    scrimColor = MaterialTheme.colorScheme.scrim.copy(
+                        alpha = drawerScrimAlpha,
+                    ),
+                    drawerContent = {
+                        ChatDrawerContent(
+                            navController = navController,
+                            vm = vm,
+                            settings = setting,
+                        )
+                    }
+                ) {
+                    ChatPageContent(
+                        inputState = inputState,
+                        loadingJob = loadingJob,
+                        processingStatus = processingStatus,
+                        setting = setting,
+                        conversation = conversation,
+                        drawerState = drawerState,
                         navController = navController,
                         vm = vm,
-                        settings = setting
+                        chatListState = chatListState,
+                        enableWebSearch = enableWebSearch,
+                        currentChatModel = currentChatModel,
+                        bigScreen = false,
+                        autoStartVoice = autoStartVoice,
+                        errors = errors,
+                        onDismissError = { vm.dismissError(it) },
+                        onClearAllErrors = { vm.clearAllErrors() },
                     )
                 }
-            ) {
-                ChatPageContent(
-                    inputState = inputState,
-                    loadingJob = loadingJob,
-                    processingStatus = processingStatus,
-                    setting = setting,
-                    conversation = conversation,
-                    drawerState = drawerState,
-                    navController = navController,
-                    vm = vm,
-                    chatListState = chatListState,
-                    enableWebSearch = enableWebSearch,
-                    currentChatModel = currentChatModel,
-                    bigScreen = false,
-                    autoStartVoice = autoStartVoice,
-                    errors = errors,
-                    onDismissError = { vm.dismissError(it) },
-                    onClearAllErrors = { vm.clearAllErrors() },
-                )
-            }
-            BackHandler(drawerState.isOpen) {
-                scope.launch { drawerState.close() }
+                BackHandler(drawerState.isOpen) {
+                    scope.launch { drawerState.close() }
+                }
             }
         }
     }
@@ -274,35 +335,79 @@ private fun ChatPageContent(
     onClearAllErrors: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val chatModelSelection by vm.chatModelSelection.collectAsStateWithLifecycle()
+    val assistant = setting.getAssistantById(conversation.assistantId) ?: setting.getCurrentAssistant()
+    val configuredModelId = assistant.chatModelId ?: setting.chatModelId
+    val displayedSelection = chatModelSelection?.takeIf { selection ->
+        loadingJob?.isActive == true || (
+            selection.isLimited && setting.limitedChatModels.enabled &&
+                selection.configuredModelId == configuredModelId &&
+                selection.model.id in setting.limitedChatModels.candidateIds &&
+                setting.findModelById(selection.model.id) != null
+            )
+    }
     val toaster = LocalToaster.current
     var previewMode by rememberSaveable { mutableStateOf(false) }
     val hazeState = rememberHazeState()
+    val wallpaperBlurBackdrop = remember { WallpaperBlurBackdropState() }
 
     TTSAutoPlay(vm = vm, setting = setting, conversation = conversation)
 
-    Surface(
-        color = MaterialTheme.colorScheme.background,
-        modifier = Modifier.fillMaxSize()
+    CompositionLocalProvider(
+        LocalWallpaperBlurBackdrop provides wallpaperBlurBackdrop,
+        LocalChatCrystalGlass provides !LocalDarkMode.current,
     ) {
-        AssistantBackground(setting = setting)
-        Scaffold(
-            topBar = {
-                TopBar(
+        Surface(
+                color = MaterialTheme.colorScheme.background,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { wallpaperBlurBackdrop.rootPosition = it.positionInRoot() }
+                    .onSizeChanged { wallpaperBlurBackdrop.rootSize = it }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .hazeSource(state = hazeState, zIndex = 0f)
+                ) {
+                    AssistantBackground(
+                        setting = setting,
+                        assistantId = conversation.assistantId,
+                        blurBackdropState = wallpaperBlurBackdrop,
+                    )
+                }
+                Scaffold(
+                topBar = {
+                    TopBar(
+                        settings = setting,
+                        conversation = conversation,
+                        effectiveModel = displayedSelection?.model ?: setting.findModelById(configuredModelId),
+                        isLimitedModel = displayedSelection?.isLimited == true,
+                        bigScreen = bigScreen,
+                        drawerState = drawerState,
+                        navController = navController,
+                        previewMode = previewMode,
+                        hazeState = hazeState,
+                        enableBlurEffect = setting.displaySetting.enableBlurEffect,
+                        onNewChat = {
+                            navigateToChatPage(navController)
+                        },
+                        onClickMenu = {
+                            previewMode = !previewMode
+                        },
+                        onUpdateTitle = {
+                            vm.updateTitle(it)
+                        },
+                    )
+                },
+            bottomBar = {
+                ChatInput(
+                    state = inputState,
+                    loading = loadingJob != null,
                     settings = setting,
                     conversation = conversation,
-                    bigScreen = bigScreen,
-                    drawerState = drawerState,
-                    navController = navController,
-                    previewMode = previewMode,
-                    onNewChat = {
-                        navigateToChatPage(navController)
-                    },
-                    onClickMenu = {
-                        previewMode = !previewMode
-                    },
-                    onUpdateTitle = {
-                        vm.updateTitle(it)
-                    },
+                    mcpManager = vm.mcpManager,
+                    hazeState = hazeState,
+                    autoStartVoice = autoStartVoice,
                     onVoiceCall = {
                         val activeId = VoiceCallService.activeConversationId.value
                         when {
@@ -317,23 +422,12 @@ private fun ChatPageContent(
                             }
                         }
                     },
-                )
-            },
-            bottomBar = {
-                ChatInput(
-                    state = inputState,
-                    loading = loadingJob != null,
-                    settings = setting,
-                    conversation = conversation,
-                    mcpManager = vm.mcpManager,
-                    hazeState = hazeState,
-                    autoStartVoice = autoStartVoice,
                     onCancelClick = {
                         vm.stopGeneration()
                     },
                     enableSearch = enableWebSearch,
-                    onToggleSearch = {
-                        vm.updateSettings(setting.copy(enableWebSearch = !enableWebSearch))
+                    onToggleSearch = { enabled ->
+                        vm.updateSettings(setting.copy(enableWebSearch = enabled))
                     },
                     onSendClick = {
                         if (currentChatModel == null) {
@@ -346,7 +440,8 @@ private fun ChatPageContent(
                                 messageId = inputState.editingMessage!!,
                             )
                         } else {
-                            vm.handleMessageSend(inputState.getContents())
+                            val contents = inputState.getContents()
+                            vm.handleMessageSend(contents)
                             scope.launch {
                                 chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
                             }
@@ -378,7 +473,8 @@ private fun ChatPageContent(
                                 messageId = inputState.editingMessage!!,
                             )
                         } else {
-                            vm.handleMessageSend(content = inputState.getContents(), answer = false)
+                            val contents = inputState.getContents()
+                            vm.handleMessageSend(content = contents, answer = false)
                             scope.launch {
                                 chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
                             }
@@ -431,6 +527,7 @@ private fun ChatPageContent(
                     onCompressContext = { additionalPrompt, targetTokens, keepRecentMessages ->
                         vm.handleCompressContext(additionalPrompt, targetTokens, keepRecentMessages)
                     },
+                    onOmitToolInteractions = vm::handleOmitToolInteractions,
                 )
             },
             containerColor = Color.Transparent,
@@ -439,6 +536,7 @@ private fun ChatPageContent(
                 innerPadding = innerPadding,
                 conversation = conversation,
                 state = chatListState,
+                bubbleSpacing = 8.dp,
                 loading = loadingJob != null,
                 processingStatus = processingStatus,
                 previewMode = previewMode,
@@ -521,107 +619,157 @@ private fun ChatPageContent(
                         vm.handlePatAssistant(assistant)
                     }
                 },
+                    onOpenInsightBatch = { batchId -> navController.navigate(Screen.InsightPool(conversation.assistantId.toString(), batchId)) },
             )
+        }
         }
     }
 }
+
+private val ChatTopBarFadeHeight = 28.dp
 
 @Composable
 private fun TopBar(
     settings: Settings,
     conversation: Conversation,
+    effectiveModel: Model?,
+    isLimitedModel: Boolean,
     drawerState: DrawerState,
     navController: Navigator,
     bigScreen: Boolean,
     previewMode: Boolean,
+    hazeState: HazeState,
+    enableBlurEffect: Boolean,
     onClickMenu: () -> Unit,
     onNewChat: () -> Unit,
     onUpdateTitle: (String) -> Unit,
-    onVoiceCall: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val titleState = useEditState<String> {
         onUpdateTitle(it)
     }
+    val barColor = MaterialTheme.colorScheme.surface
+    val crystalLight = chatCrystalGlassLight()
+    val shouldBlurTopBar = enableBlurEffect || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val backdrop = if (shouldBlurTopBar) {
+        Modifier.hazeEffect(
+            state = hazeState,
+            style = HazeStyle(
+                backgroundColor = barColor,
+                tint = HazeTint(barColor.copy(alpha = 0.24f)),
+                blurRadius = 10.dp,
+                fallbackTint = HazeTint(barColor.copy(alpha = 0.64f)),
+            ),
+        )
+    } else {
+        Modifier.background(barColor.copy(alpha = 0.64f))
+    }
 
-    TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-        navigationIcon = {
-            if (!bigScreen) {
+    Box {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithCache {
+                    val fade = Brush.verticalGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.90f), Color.Transparent),
+                        startY = (size.height - ChatTopBarFadeHeight.toPx()).coerceAtLeast(0f),
+                        endY = size.height,
+                    )
+                    onDrawWithContent {
+                        drawContent()
+                        drawRect(brush = fade, blendMode = BlendMode.DstIn)
+                    }
+                }
+                .then(backdrop)
+                .then(crystalLight),
+        )
+        Column {
+            TopAppBar(
+                expandedHeight = 48.dp,
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+            navigationIcon = {
+                if (!bigScreen) {
+                    IconButton(
+                        onClick = {
+                            scope.launch { drawerState.open() }
+                        }
+                    ) {
+                        Icon(HugeIcons.Menu03, "Messages")
+                    }
+                }
+            },
+            title = {
+                val editTitleWarning = stringResource(R.string.chat_page_edit_title_warning)
+                Surface(
+                    onClick = {
+                        if (conversation.messageNodes.isNotEmpty()) {
+                            titleState.open(conversation.title)
+                        } else {
+                            toaster.show(editTitleWarning, type = ToastType.Warning)
+                        }
+                    },
+                    color = Color.Transparent,
+                ) {
+                    Column {
+                        val assistant = settings.getAssistantById(conversation.assistantId) ?: settings.getCurrentAssistant()
+                        val provider = effectiveModel?.findProvider(settings.providers)
+                        Text(
+                            text = conversation.title.ifBlank { stringResource(R.string.chat_page_new_chat) },
+                            maxLines = 1,
+                            style = MaterialTheme.typography.bodyMedium,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (effectiveModel != null) {
+                            val assistantName = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }
+                            val modelName = effectiveModel.displayName.ifBlank { effectiveModel.modelId }
+                            val label = provider?.let { "$assistantName / $modelName (${it.name})" }
+                                ?: "$assistantName / $modelName"
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = label,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    overflow = TextOverflow.Ellipsis,
+                                    maxLines = 1,
+                                    color = LocalContentColor.current.copy(0.65f),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                )
+                                if (isLimitedModel) {
+                                    Text(
+                                        text = " · 限时",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            actions = {
                 IconButton(
                     onClick = {
-                        scope.launch { drawerState.open() }
+                        onClickMenu()
                     }
                 ) {
-                    Icon(HugeIcons.Menu03, "Messages")
+                    Icon(if (previewMode) HugeIcons.Cancel01 else HugeIcons.LeftToRightListBullet, "Chat Options")
                 }
-            }
-        },
-        title = {
-            val editTitleWarning = stringResource(R.string.chat_page_edit_title_warning)
-            Surface(
-                onClick = {
-                    if (conversation.messageNodes.isNotEmpty()) {
-                        titleState.open(conversation.title)
-                    } else {
-                        toaster.show(editTitleWarning, type = ToastType.Warning)
-                    }
-                },
-                color = Color.Transparent,
-            ) {
-                Column {
-                    val assistant = settings.getCurrentAssistant()
-                    val model = settings.getCurrentChatModel()
-                    val provider = model?.findProvider(providers = settings.providers, checkOverwrite = false)
-                    Text(
-                        text = conversation.title.ifBlank { stringResource(R.string.chat_page_new_chat) },
-                        maxLines = 1,
-                        style = MaterialTheme.typography.bodyMedium,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (model != null && provider != null) {
-                        Text(
-                            text = "${assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }} / ${model.displayName} (${provider.name})",
-                            overflow = TextOverflow.Ellipsis,
-                            maxLines = 1,
-                            color = LocalContentColor.current.copy(0.65f),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 8.sp,
-                            )
-                        )
-                    }
-                }
-            }
-        },
-        actions = {
-            IconButton(
-                onClick = {
-                    onVoiceCall()
-                }
-            ) {
-                Icon(HugeIcons.Voice, "Voice Call")
-            }
 
-            IconButton(
-                onClick = {
-                    onClickMenu()
+                IconButton(
+                    onClick = {
+                        onNewChat()
+                    }
+                ) {
+                    Icon(HugeIcons.MessageAdd01, "New Message")
                 }
-            ) {
-                Icon(if (previewMode) HugeIcons.Cancel01 else HugeIcons.LeftToRightListBullet, "Chat Options")
-            }
-
-            IconButton(
-                onClick = {
-                    onNewChat()
-                }
-            ) {
-                Icon(HugeIcons.MessageAdd01, "New Message")
-            }
-        },
-    )
+            },
+            )
+            Spacer(Modifier.height(ChatTopBarFadeHeight))
+        }
+    }
     titleState.EditStateContent { title, onUpdate ->
-        AlertDialog(
+        ChatFrostedAlertDialog(
             onDismissRequest = {
                 titleState.dismiss()
             },

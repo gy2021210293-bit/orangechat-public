@@ -30,14 +30,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.dokar.sonner.ToastType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.StickyHeader
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.backup.BackupVM
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -64,18 +65,18 @@ fun ImportExportTab(
             scope.launch {
                 isExporting = true
                 runCatching {
-                    // 导出文件
-                    val exportFile = vm.exportToFile()
-
-                    // 复制到用户选择的位置
-                    context.contentResolver.openOutputStream(targetUri)?.use { outputStream ->
-                        FileInputStream(exportFile).use { inputStream ->
-                            inputStream.copyTo(outputStream)
+                    withContext(Dispatchers.IO) {
+                        val exportFile = vm.exportToFile()
+                        try {
+                            val output = checkNotNull(context.contentResolver.openOutputStream(targetUri)) {
+                                "无法写入备份文件"
+                            }
+                            output.use { stream -> exportFile.inputStream().use { it.copyTo(stream) } }
+                        } finally {
+                            exportFile.delete()
                         }
                     }
-
-                    // 清理临时文件
-                    exportFile.delete()
+                    vm.recordLocalBackupTime()
 
                     toaster.show(
                         context.getString(R.string.backup_page_backup_success),
@@ -103,21 +104,18 @@ fun ImportExportTab(
                 runCatching {
                     when (importType) {
                         "local" -> {
-                            // 本地备份导入：处理zip文件
-                            val tempFile =
-                                File(context.cacheDir, "temp_restore_${System.currentTimeMillis()}.zip")
-
-                            context.contentResolver.openInputStream(sourceUri)?.use { inputStream ->
-                                FileOutputStream(tempFile).use { outputStream ->
-                                    inputStream.copyTo(outputStream)
+                            withContext(Dispatchers.IO) {
+                                val tempFile = File.createTempFile("local-restore-", ".zip", context.cacheDir)
+                                try {
+                                    val input = checkNotNull(context.contentResolver.openInputStream(sourceUri)) {
+                                        "无法读取备份文件"
+                                    }
+                                    input.use { stream -> tempFile.outputStream().use { stream.copyTo(it) } }
+                                    vm.restoreFromLocalFile(tempFile)
+                                } finally {
+                                    tempFile.delete()
                                 }
                             }
-
-                            // 从临时文件恢复
-                            vm.restoreFromLocalFile(tempFile)
-
-                            // 清理临时文件
-                            tempFile.delete()
                         }
 
                         "chatbox" -> {
@@ -157,10 +155,12 @@ fun ImportExportTab(
                         }
                     }
 
-                    toaster.show(
-                        context.getString(R.string.backup_page_restore_success),
-                        type = ToastType.Success
-                    )
+                    if (importType != "local") {
+                        toaster.show(
+                            context.getString(R.string.backup_page_restore_success),
+                            type = ToastType.Success
+                        )
+                    }
                     onShowRestartDialog()
                 }.onFailure { e ->
                     e.printStackTrace()
@@ -188,7 +188,7 @@ fun ImportExportTab(
         item {
             CardGroup {
                 item(
-                    onClick = if (!isExporting) {
+                    onClick = if (!isExporting && !isRestoring) {
                         {
                             val timestamp = LocalDateTime.now()
                                 .format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
@@ -215,7 +215,7 @@ fun ImportExportTab(
                 )
 
                 item(
-                    onClick = if (!isRestoring) {
+                    onClick = if (!isRestoring && !isExporting) {
                         {
                             importType = "local"
                             openDocumentLauncher.launch(arrayOf("application/zip"))
@@ -251,7 +251,7 @@ fun ImportExportTab(
         item {
             CardGroup {
                 item(
-                    onClick = if (!isRestoring) {
+                    onClick = if (!isRestoring && !isExporting) {
                         {
                             importType = "chatbox"
                             openDocumentLauncher.launch(arrayOf("application/json"))
@@ -269,7 +269,7 @@ fun ImportExportTab(
                 )
 
                 item(
-                    onClick = if (!isRestoring) {
+                    onClick = if (!isRestoring && !isExporting) {
                         {
                             importType = "cherry"
                             openDocumentLauncher.launch(arrayOf("application/zip"))

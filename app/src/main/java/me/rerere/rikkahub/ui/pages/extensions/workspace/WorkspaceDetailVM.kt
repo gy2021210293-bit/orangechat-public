@@ -6,10 +6,18 @@
 
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import android.content.ContentResolver
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.util.Log
+import android.webkit.MimeTypeMap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +33,7 @@ import me.rerere.workspace.RootfsInstallProgress
 import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.workspace.WorkspaceStorageArea
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -40,6 +49,8 @@ data class WorkspaceDetailState(
     val installing: Boolean = false,
     val installProgress: RootfsInstallProgress? = null,
     val errorMessage: String? = null,
+    val exporting: Boolean = false,
+    val exportResult: String? = null,
 ) {
     val shellStatus: WorkspaceShellStatus
         get() = runCatching {
@@ -77,6 +88,83 @@ class WorkspaceDetailVM(
     val terminalState: StateFlow<WorkspaceTerminalState> = _terminalState.asStateFlow()
 
     private var installJob: Job? = null
+    private var pendingExport: Pair<WorkspaceStorageArea, List<WorkspaceFileEntry>>? = null
+
+    suspend fun loadText(area: WorkspaceStorageArea, path: String): String = withContext(Dispatchers.IO) {
+        val size = repository.fileSize(id, area, path)
+        require(size <= 512 * 1024) { "文件过大，无法在编辑器中打开" }
+        val buffer = ByteArrayOutputStream(size.toInt())
+        repository.exportFile(id, area, path, buffer)
+        buffer.toString(Charsets.UTF_8.name())
+    }
+
+    suspend fun saveText(path: String, original: String, text: String) {
+        check(repository.readText(id, path) == original) { "文件已被其他操作修改，请重新打开后编辑" }
+        repository.writeText(id, path, text, overwrite = true)
+        refreshFiles()
+    }
+
+    suspend fun resolveImageThumbnail(area: WorkspaceStorageArea, entry: WorkspaceFileEntry): File? {
+        if (entry.isDirectory || entry.sizeBytes > 8L * 1024 * 1024) return null
+        val prefix = if (area == WorkspaceStorageArea.FILES) "/workspace/" else "/"
+        return repository.resolveRootfsFile(id, emptyList(), prefix + entry.path.trimStart('/'))
+    }
+
+    fun prepareBatchExport(entries: List<WorkspaceFileEntry>): Boolean {
+        val files = entries.filterNot { it.isDirectory }
+        if (pendingExport != null || state.value.exporting || files.isEmpty()) return false
+        pendingExport = state.value.area to files
+        return true
+    }
+
+    fun exportFilesToDirectory(tree: Uri?, resolver: ContentResolver) {
+        val (area, files) = pendingExport.also { pendingExport = null } ?: return
+        if (tree == null) return
+        _state.value = state.value.copy(exporting = true, exportResult = null)
+        viewModelScope.launch {
+            val failures = mutableListOf<String>()
+            try {
+                withContext(Dispatchers.IO) {
+                    val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+                    files.forEach { entry ->
+                        ensureActive()
+                        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(entry.name.substringAfterLast('.'))
+                            ?: "application/octet-stream"
+                        var destination: Uri? = null
+                        try {
+                            val document = DocumentsContract.createDocument(resolver, parent, mime, entry.name)
+                                ?: error("无法创建目标文件")
+                            destination = document
+                            resolver.openOutputStream(document)?.use { output ->
+                                repository.exportFile(id, area, entry.path, output)
+                            } ?: error("无法写入目标文件")
+                            destination = null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            failures += "${entry.name}：${e.message.orEmpty()}"
+                        } finally {
+                            destination?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
+                        }
+                    }
+                }
+                _state.value = state.value.copy(exportResult = buildString {
+                    append("已导出 ${files.size - failures.size}/${files.size} 个文件")
+                    failures.forEach { appendLine().append(it) }
+                })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setError(e.message)
+            } finally {
+                _state.value = state.value.copy(exporting = false)
+            }
+        }
+    }
+
+    fun dismissExportResult() {
+        _state.value = state.value.copy(exportResult = null)
+    }
 
     init {
         viewModelScope.launch {
@@ -208,17 +296,19 @@ class WorkspaceDetailVM(
      * VM 层无需重复关闭；临时文件的 outputStream 由 repository 内部关闭。
      */
     fun shareFile(entry: WorkspaceFileEntry, cacheDir: File, onReady: (File) -> Unit) {
-        val workspace = _state.value.workspace ?: return
+        val area = state.value.area
+        val workspace = state.value.workspace ?: return
         viewModelScope.launch {
             runCatching {
-                val tempFile = File(cacheDir, "workspace_share_${System.currentTimeMillis()}_${entry.name}")
-                tempFile.outputStream().use { out ->
-                    repository.exportFile(
-                        id = workspace.id,
-                        area = _state.value.area,
-                        path = entry.path,
-                        outputStream = out,
-                    )
+                val tempFile = withContext(Dispatchers.IO) {
+                    val file = File.createTempFile("workspace_share_", "_${entry.name}", cacheDir)
+                    try {
+                        file.outputStream().use { out -> repository.exportFile(workspace.id, area, entry.path, out) }
+                        file
+                    } catch (e: Exception) {
+                        file.delete()
+                        throw e
+                    }
                 }
                 onReady(tempFile)
             }.onFailure { setError(it.message) }
@@ -263,6 +353,24 @@ class WorkspaceDetailVM(
         viewModelScope.launch {
             runCatching { repository.setToolApproval(id, toolName, needsApproval) }
                 .onFailure { setError(it.message) }
+        }
+    }
+
+    fun setShellCompatibilityMode(enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching { repository.setShellCompatibilityMode(id, enabled) }.onFailure { setError(it.message) }
+        }
+    }
+
+    fun addStorageMount(path: String) {
+        viewModelScope.launch {
+            runCatching { repository.addStorageMount(id, path) }.onFailure { setError(it.message) }
+        }
+    }
+
+    fun removeStorageMount(path: String) {
+        viewModelScope.launch {
+            runCatching { repository.removeStorageMount(id, path) }.onFailure { setError(it.message) }
         }
     }
 

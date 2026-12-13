@@ -49,6 +49,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.replaceRegexes
+import me.rerere.rikkahub.ui.theme.ProvideThinkingFontScale
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
 import me.rerere.rikkahub.ui.components.ui.icons.OrangePetalIcon
@@ -134,10 +135,6 @@ private fun ReasoningContent(
 ) {
     val isPreview = expandState == ReasoningCardState.Preview
     val displaySettings = LocalDisplaySettings.current
-    val thinkingStyle = MaterialTheme.typography.bodySmall.copy(
-        fontSize = MaterialTheme.typography.bodySmall.fontSize * displaySettings.thinkingFontSizeRatio,
-        lineHeight = MaterialTheme.typography.bodySmall.lineHeight * displaySettings.thinkingFontSizeRatio,
-    )
  
     Column(
         modifier = Modifier
@@ -173,16 +170,18 @@ private fun ReasoningContent(
                 }
             }
     ) {
-        SelectionContainer {
-            MarkdownBlock(
-                content = reasoning.reasoning.replaceRegexes(
-                    assistant = assistant,
-                    scope = AssistantAffectScope.ASSISTANT,
-                    visual = true,
-                ),
-                style = thinkingStyle,
-                modifier = Modifier.fillMaxSize(),
-            )
+        ProvideThinkingFontScale(displaySettings.thinkingFontSizeRatio) {
+            SelectionContainer {
+                MarkdownBlock(
+                    content = reasoning.reasoning.replaceRegexes(
+                        assistant = assistant,
+                        scope = AssistantAffectScope.ASSISTANT,
+                        visual = true,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }
@@ -219,7 +218,7 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
                         R.string.deep_thinking_seconds,
                         state.duration.toDouble(DurationUnit.SECONDS).toFloat()
                     ),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.shimmer(isLoading = loading),
                 )
@@ -229,7 +228,7 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
             if (showThinkingTitle && state.duration > 0.seconds) {
                 Text(
                     text = state.duration.toString(DurationUnit.SECONDS, 1),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.shimmer(isLoading = loading),
                 )
@@ -262,11 +261,41 @@ private fun ReasoningTitle(title: String) {
     ) {
         Text(
             text = it,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.secondary,
             modifier = Modifier
                 .padding(horizontal = 4.dp)
                 .shimmer(true),
         )
+    }
+}
+
+/**
+ * 方案 B：在 AI 气泡正上方以纯净的小号副色展示心声念头。
+ * 不加任何多余边框、卡片背景和生硬大标题，不使用斜体。
+ */
+@Composable
+fun ChatMessageFloatingThought(
+    reasoning: UIMessagePart.Reasoning,
+    modifier: Modifier = Modifier,
+) {
+    val thoughtText = reasoning.reasoning.trim()
+    if (thoughtText.isBlank()) return
+
+    val displaySettings = LocalDisplaySettings.current
+    val thoughtStyle = MaterialTheme.typography.bodySmall.copy(
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+    )
+
+    ProvideThinkingFontScale(displaySettings.thinkingFontSizeRatio) {
+        SelectionContainer {
+            Text(
+                text = thoughtText,
+                style = thoughtStyle,
+                modifier = modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
     }
 }

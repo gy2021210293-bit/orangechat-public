@@ -217,24 +217,6 @@ class DesireScheduler(
             customThoughtTemplates = assistant.desireCustomThoughtTemplates,
         )
 
-        // 主动消息检查与触发
-        if (assistant.desireActiveSendEnabled && tickResult != null) {
-            val decision = desireRepository.checkShouldSendActiveMessage(
-                assistantId = assistantId,
-                absentHours = absentHours,
-                nowMs = nowMs,
-                assistant = assistant,
-            )
-            if (decision.shouldSend && decision.reason != null) {
-                triggerActiveSend(
-                    assistant = assistant,
-                    reason = decision.reason,
-                    nowMs = nowMs,
-                    allowAllToolsAndPlugins = settings.proactiveMessageSetting.allowAllToolsAndPlugins,
-                )
-            }
-        }
-
         // 预约下一次有意义的检查时间点
         scheduleNextCheck(assistantId)
 
@@ -254,6 +236,7 @@ class DesireScheduler(
                             meta.containsKey("memory_context") ||
                             meta.containsKey("plugin_context") ||
                             meta.containsKey("stable_self_context") ||
+                            meta.containsKey("user_profile_context") ||
                             meta.containsKey("desire_state_context")
                     } ?: false
                     if (!isSyntheticContext) {

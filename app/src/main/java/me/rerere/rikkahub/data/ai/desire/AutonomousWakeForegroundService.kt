@@ -84,7 +84,7 @@ class AutonomousWakeForegroundService : Service() {
                 scheduler.executeWake(assistantId, scheduledAt, planVersion, triggerSource = "alarm")
             } catch (e: Exception) {
                 Log.e(TAG, "Autonomous wake failed for $assistantId", e)
-                scheduler.schedule(assistantId, delayMs = 15 * 60 * 1000L)
+                scheduler.handleExecutionFailure(assistantId, planVersion, e, triggerSource = "alarm")
             } finally {
                 synchronized(activeLock) {
                     activeAssistantIds.remove(assistantId)

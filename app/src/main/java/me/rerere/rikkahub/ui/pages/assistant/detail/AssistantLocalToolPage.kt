@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -274,6 +274,40 @@ private fun AssistantLocalToolContent(
                                 assistant.localTools + LocalToolOption.ScreenAutomation
                             } else {
                                 assistant.localTools - LocalToolOption.ScreenAutomation
+                            }
+                            onUpdate(assistant.copy(localTools = newLocalTools))
+                        }
+                    )
+                }
+            )
+            item(
+                headlineContent = { Text("读取屏幕") },
+                supportingContent = { Text("AI 可读取当前前台应用的 App 名、页面标题和可见文字。只在 AI 明确调用时读取，不截图、不点击、不滑动") },
+                trailingContent = {
+                    Switch(
+                        checked = assistant.localTools.contains(LocalToolOption.ReadCurrentScreen),
+                        onCheckedChange = {
+                            val newLocalTools = if (it) {
+                                assistant.localTools + LocalToolOption.ReadCurrentScreen
+                            } else {
+                                assistant.localTools - LocalToolOption.ReadCurrentScreen
+                            }
+                            onUpdate(assistant.copy(localTools = newLocalTools))
+                        }
+                    )
+                }
+            )
+            item(
+                headlineContent = { Text("CoreS3 桌面机器人表情") },
+                supportingContent = { Text("允许 AI 根据对话语境向局域网 Stack-chan 机器人发送表情指令") },
+                trailingContent = {
+                    Switch(
+                        checked = assistant.localTools.contains(LocalToolOption.StackChanEmotion),
+                        onCheckedChange = {
+                            val newLocalTools = if (it) {
+                                assistant.localTools + LocalToolOption.StackChanEmotion
+                            } else {
+                                assistant.localTools - LocalToolOption.StackChanEmotion
                             }
                             onUpdate(assistant.copy(localTools = newLocalTools))
                         }

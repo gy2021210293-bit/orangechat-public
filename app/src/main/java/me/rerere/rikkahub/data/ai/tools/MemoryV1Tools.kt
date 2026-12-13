@@ -55,6 +55,7 @@ fun buildMemoryV1Tools(
     embeddingService: MemoryEmbeddingService? = null,
     settings: Settings? = null,
     conversationRepository: ConversationRepository? = null,
+    enableChatHistorySearch: Boolean = false,
     conversationProvider: (suspend (Uuid) -> Conversation?)? = null,
     json: Json = Json { ignoreUnknownKeys = true },
 ): List<Tool> {
@@ -135,13 +136,8 @@ fun buildMemoryV1Tools(
     val searchTool = Tool(
         name = "memory_search",
         description = """
-            搜索我的长期记忆（基于本地全文关键词检索），用于回忆我的感受、思考、自我认识、与${userName}的共同经历、关系理解、约定，以及我对${userName}形成的重要认识。
-            在执行 memory_manage 之前，建议先通过 memory_search 查找是否已有相关记忆，以避免重复添加同类卡片。
-            参数：
-            - query (必填): 搜索关键词或短语
-            - limit (可选): 返回的最大记忆条数，范围 1~20，默认 8
-            - scope (可选): 搜索范围 ("assistant" 或 "global")
-            - include_archived (可选): 是否包含已归档/失效的记忆，默认为 false
+            搜索我的长期记忆，用于核对我的感受、思考、自我认识、与${userName}的共同经历、关系、约定及重要认识。
+            执行 memory_manage 前先检索相关卡片，避免重复或使用过期版本。
         """.trimIndent(),
         parameters = {
             InputSchema.Obj(
@@ -279,7 +275,7 @@ fun buildMemoryV1Tools(
     val manageTool = Tool(
         name = "memory_manage",
         description = """
-            管理我的长期记忆。用于保存我值得长期记住的感受, 思考, 自我认识, 关系理解, 约定, 共同经历, 以及我对${userName}形成的重要认识。记忆正文以第一人称“我”书写。
+            以第一人称“我”管理值得长期保留的感受、思考、自我认识、与${userName}的关系、约定、共同经历及重要认识。
             注意：
             1. 永久删除已被禁止（保护${userName}隐私与记忆资产）。若某条记忆不再适用, 请使用 action='archive' 进行软归档。
             2. 修改或归档已有记忆时, 必须先通过 memory_search 获取该卡片当前的 expected_revision（乐观锁版本号）, 防止并发冲突。
@@ -350,7 +346,7 @@ fun buildMemoryV1Tools(
                     if (enableExperience) {
                         put("experience_meaning", buildJsonObject {
                             put("type", "string")
-                            put("description", "以第一人称“我”书写的主观经历意义理解（必须包含“我”, 如：在${userName}难过时, 我先陪伴比出建议更重要）。add_experience 必填, create 可选")
+                            put("description", "以第一人称书写的主观经历意义理解（如：在${userName}难过时, 先陪伴比出建议更重要）。add_experience 必填, create 可选")
                         })
                         put("response_tendency", buildJsonObject {
                             put("type", "string")
@@ -576,7 +572,7 @@ fun buildMemoryV1Tools(
                     }
 
                     var createdECoordId: Long? = null
-                    if (enableExperience && !expMeaning.isNullOrBlank() && expMeaning.contains("我")) {
+                    if (enableExperience && !expMeaning.isNullOrBlank()) {
                         val resolvedEpisodeKey = resolveRealEpisodeAndEnsureEvidence(card, rawEpisodeKey)
                         if (resolvedEpisodeKey != null) {
                             runCatching {
@@ -872,9 +868,6 @@ fun buildMemoryV1Tools(
                     if (expMeaning.isNullOrEmpty()) {
                         return@execute errorResponse("MISSING_EXPERIENCE_MEANING", "'experience_meaning' is required for adding experience")
                     }
-                    if (!expMeaning.contains("我")) {
-                        return@execute errorResponse("INVALID_MEANING", "'experience_meaning' must be written in first person and contain '我'")
-                    }
                     val (card, authError) = checkCardAuth(id)
                     if (authError != null) return@execute listOf(UIMessagePart.Text(authError.toString()))
                     if (card!!.status == MemoryConstants.STATUS_ARCHIVED || card.status == MemoryConstants.STATUS_SUPERSEDED) {
@@ -1030,6 +1023,105 @@ fun buildMemoryV1Tools(
         )
     } else null
 
+    val chatHistorySearchTool = if (enableChatHistorySearch && assistant.allowMemoryEvidenceRead && convProvider != null && conversationRepository != null) {
+        Tool(
+            name = "chat_history_search",
+            description = "按关键词检索当前助手的历史用户与 AI 聊天原话，可选日期范围；返回命中原话及相邻聊天上下文。工具调用和工具返回不参与检索。",
+            parameters = {
+                InputSchema.Obj(
+                    properties = buildJsonObject {
+                        put("query", buildJsonObject { put("type", "string"); put("description", "关键词或短语") })
+                        put("from_date", buildJsonObject { put("type", "string"); put("description", "可选起始日期，格式 YYYY-MM-DD") })
+                        put("until_date", buildJsonObject { put("type", "string"); put("description", "可选结束日期，格式 YYYY-MM-DD") })
+                        put("limit", buildJsonObject { put("type", "integer"); put("description", "本页结果组数，1 到 10，默认 5") })
+                        put("offset", buildJsonObject { put("type", "integer"); put("description", "分页偏移，默认 0") })
+                    },
+                    required = listOf("query"),
+                )
+            },
+            execute = execute@ { element ->
+                val params = runCatching { element.jsonObject }.getOrNull()
+                    ?: return@execute errorResponse("INVALID_PARAMS", "Parameters must be a JSON object")
+                val query = params["query"]?.jsonPrimitive?.contentOrNull?.trim()
+                if (query.isNullOrBlank()) return@execute errorResponse("MISSING_QUERY", "'query' is required")
+                fun parseDate(name: String, endOfDay: Boolean): Long? {
+                    val value = params[name]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+                    val date = runCatching { java.time.LocalDate.parse(value) }.getOrNull()
+                        ?: throw IllegalArgumentException("$name must use YYYY-MM-DD")
+                    val day = if (endOfDay) date.plusDays(1) else date
+                    val epoch = day.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    return if (endOfDay) epoch - 1 else epoch
+                }
+                val (from, until) = try {
+                    parseDate("from_date", endOfDay = false) to parseDate("until_date", endOfDay = true)
+                } catch (error: IllegalArgumentException) {
+                    return@execute errorResponse("INVALID_DATE", error.message ?: "Invalid date")
+                }
+                if (from != null && until != null && from > until) {
+                    return@execute errorResponse("INVALID_DATE_RANGE", "from_date must be <= until_date")
+                }
+                val limit = (params["limit"]?.jsonPrimitive?.intOrNull ?: 5).coerceIn(1, 10)
+                val offset = (params["offset"]?.jsonPrimitive?.intOrNull ?: 0).coerceAtLeast(0)
+                val hits = conversationRepository.searchAssistantMessages(
+                    keyword = query,
+                    assistantId = assistant.id,
+                    fromEpochMilli = from,
+                    untilEpochMilli = until,
+                    limit = limit + 1,
+                    offset = offset,
+                )
+                val hasMore = hits.size > limit
+                val groups = buildJsonArray {
+                    hits.take(limit).forEach { hit ->
+                        val conversationId = runCatching { Uuid.parse(hit.conversationId) }.getOrNull() ?: return@forEach
+                        val conversation = convProvider(conversationId) ?: return@forEach
+                        val nodeIndex = conversation.messageNodes.indexOfFirst { node ->
+                            node.messages.any { it.id.toString() == hit.messageId }
+                        }
+                        if (nodeIndex < 0) return@forEach
+                        val node = conversation.messageNodes[nodeIndex]
+                        val messageIndex = node.messages.indexOfFirst { it.id.toString() == hit.messageId }
+                        if (messageIndex < 0) return@forEach
+                        val branch = conversation.messageNodes.mapIndexed { index, currentNode ->
+                            if (index == nodeIndex) currentNode.messages[messageIndex]
+                            else currentNode.messages[currentNode.selectIndex]
+                        }
+                        val matched = branch[nodeIndex]
+                        val matchedText = matched.toText().trim()
+                        if (matchedText.isEmpty() || (matched.role != MessageRole.USER && matched.role != MessageRole.ASSISTANT)) return@forEach
+                        fun nearest(step: Int): me.rerere.ai.ui.UIMessage? {
+                            var index = nodeIndex + step
+                            while (index in branch.indices) {
+                                val candidate = branch[index]
+                                if ((candidate.role == MessageRole.USER || candidate.role == MessageRole.ASSISTANT) && candidate.toText().isNotBlank()) return candidate
+                                index += step
+                            }
+                            return null
+                        }
+                        val before = nearest(-1)
+                        val after = nearest(1)
+                        add(buildJsonObject {
+                            put("conversation_id", hit.conversationId)
+                            put("conversation_title", conversation.title.ifBlank { "历史对话" })
+                            put("message_id", hit.messageId)
+                            put("timestamp", hit.updateAt.toString())
+                            put("role", matched.role.name.lowercase())
+                            put("matched", matchedText)
+                            before?.let { put("before", buildJsonObject { put("role", it.role.name.lowercase()); put("text", it.toText().trim()) }) }
+                            after?.let { put("after", buildJsonObject { put("role", it.role.name.lowercase()); put("text", it.toText().trim()) }) }
+                        })
+                    }
+                }
+                listOf(UIMessagePart.Text(buildJsonObject {
+                    put("success", true)
+                    put("groups", groups)
+                    put("has_more", hasMore)
+                    if (hasMore) put("next_offset", offset + limit)
+                }.toString()))
+            }
+        )
+    } else null
+
     val searchDailyNotesTool = Tool(
         name = "memory_search_daily_notes",
         description = "检索助手专属日记（每日回顾与情绪脉络）。支持关键词、单日或日期区间过滤。仅在明确需要回顾历史日记时调用。",
@@ -1089,5 +1181,5 @@ fun buildMemoryV1Tools(
         }
     )
 
-    return listOfNotNull(searchTool, evidenceTool, manageTool, searchDailyNotesTool)
+    return listOfNotNull(searchTool, evidenceTool, chatHistorySearchTool, manageTool, searchDailyNotesTool)
 }

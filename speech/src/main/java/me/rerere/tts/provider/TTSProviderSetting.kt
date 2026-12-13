@@ -215,6 +215,18 @@ sealed class TTSProviderSetting {
         }
     }
 
+    @Serializable
+    @SerialName("fish_audio")
+    data class FishAudio(
+        override var id: Uuid = Uuid.random(),
+        override var name: String = "Fish Audio",
+        val apiKey: String = "",
+        val voiceId: String = "",
+        val model: String = "s2.1-pro-free",
+    ) : TTSProviderSetting() {
+        override fun copyProvider(id: Uuid, name: String): TTSProviderSetting = copy(id = id, name = name)
+    }
+
     companion object {
         val Types by lazy {
             listOf(
@@ -227,6 +239,7 @@ sealed class TTSProviderSetting {
                 XAI::class,
                 MiMo::class,
                 ElevenLabs::class,
+                FishAudio::class,
             )
         }
     }

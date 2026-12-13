@@ -8,6 +8,8 @@ package me.rerere.rikkahub.ui.pages.setting
 
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowUp01
+import me.rerere.hugeicons.stroke.Delete02
 import me.rerere.hugeicons.stroke.Earth
 import me.rerere.hugeicons.stroke.View
 import me.rerere.hugeicons.stroke.FileZip
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +45,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -55,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ai.provider.ModelType
@@ -66,6 +71,8 @@ import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TRANSLATION_PROMPT
 import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.FormItem
@@ -101,6 +108,14 @@ fun SettingModelPage(vm: SettingVM = koinViewModel()) {
         ) {
             item {
                 DefaultChatModelSetting(settings = settings, vm = vm)
+            }
+
+            item {
+                LimitedChatModelSetting(settings = settings, vm = vm)
+            }
+
+            item {
+                MemoryConsolidationModelSetting(settings = settings, vm = vm)
             }
 
             item {
@@ -459,6 +474,135 @@ private fun DefaultChatModelSetting(
             }
         }
     )
+}
+
+@Composable
+private fun MemoryConsolidationModelSetting(settings: Settings, vm: SettingVM) {
+    ModelFeatureCard(
+        icon = { Icon(HugeIcons.Tools, null) },
+        title = { Text("记忆整理模型") },
+        description = {
+            Text(
+                if (settings.memoryConsolidationModelId == null) "当前跟随各助手的聊天模型"
+                else "所有助手的手动和自动记忆整理均使用此模型"
+            )
+        },
+        actions = {
+            ModelSelector(
+                modelId = settings.memoryConsolidationModelId,
+                providers = settings.providers,
+                type = ModelType.CHAT,
+                modifier = Modifier.weight(1f, fill = false),
+                onSelect = { vm.updateMemoryConsolidationModel(it.id) },
+            )
+            if (settings.memoryConsolidationModelId != null) {
+                TextButton(onClick = { vm.updateMemoryConsolidationModel(null) }) {
+                    Text("跟随聊天")
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun LimitedChatModelSetting(settings: Settings, vm: SettingVM) {
+    val config = settings.limitedChatModels
+    var showCandidates by remember { mutableStateOf(false) }
+    ModelFeatureCard(
+        icon = { Icon(HugeIcons.Tools, null) },
+        title = { Text("限时模型自动切换") },
+        description = { Text("主聊天优先使用已开放的限时模型。自主唤醒跟随聊天时也适用。") },
+        actions = {
+            TextButton(onClick = { showCandidates = true }) {
+                Text("管理候选（${config.candidateIds.size}）")
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Switch(
+                checked = config.enabled,
+                onCheckedChange = { checked -> vm.updateLimitedChatModels { it.copy(enabled = checked) } },
+            )
+        },
+    )
+    if (!showCandidates) return
+
+    val availableProviders = settings.providers.map { provider ->
+        provider.copyProvider(models = provider.models.filter { it.id !in config.candidateIds })
+    }
+    ModalBottomSheet(
+        onDismissRequest = { showCandidates = false },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("限时模型候选", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "从上往下匹配。列表里找不到模型时，可先在供应商设置里添加模型 ID。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
+                if (config.candidateIds.isEmpty()) {
+                    item { Text("还没有候选模型", style = MaterialTheme.typography.bodyMedium) }
+                }
+                itemsIndexed(config.candidateIds, key = { _, id -> id.toString() }) { index, id ->
+                    val model = settings.findModelById(id)
+                    val provider = model?.findProvider(settings.providers)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${index + 1}. ${model?.displayName?.ifBlank { model.modelId } ?: "模型已移除"}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            if (model != null && provider != null) {
+                                Text(
+                                    "${provider.name} · ${model.modelId}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(
+                            enabled = index > 0,
+                            onClick = {
+                                vm.updateLimitedChatModels { latest ->
+                                    val ids = latest.candidateIds.toMutableList()
+                                    val position = ids.indexOf(id)
+                                    if (position > 0) ids.add(position - 1, ids.removeAt(position))
+                                    latest.copy(candidateIds = ids)
+                                }
+                            },
+                        ) { Icon(HugeIcons.ArrowUp01, "提高优先级") }
+                        IconButton(onClick = {
+                            vm.updateLimitedChatModels { it.copy(candidateIds = it.candidateIds - id) }
+                        }) { Icon(HugeIcons.Delete02, "移除候选模型") }
+                    }
+                }
+            }
+            if (availableProviders.any { provider ->
+                    provider.enabled && provider.models.any { it.type == ModelType.CHAT }
+                }
+            ) {
+                ModelSelector(
+                    modelId = null,
+                    type = ModelType.CHAT,
+                    providers = availableProviders,
+                    onSelect = { model ->
+                        vm.updateLimitedChatModels {
+                            it.copy(candidateIds = (it.candidateIds + model.id).distinct())
+                        }
+                    },
+                )
+            }
+        }
+    }
 }
 
 @Composable

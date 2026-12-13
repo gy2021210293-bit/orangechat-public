@@ -15,6 +15,7 @@ import me.rerere.rikkahub.plugin.repository.PluginRepository
 import me.rerere.rikkahub.plugin.scanner.PluginScanner
 import me.rerere.rikkahub.plugin.ui.PluginViewModel
 import me.rerere.rikkahub.ui.pages.share.handler.SharedPostImageDownloader
+import me.rerere.tts.provider.TTSManager
 import okhttp3.OkHttpClient
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
@@ -31,7 +32,7 @@ val pluginModule = module {
     single { PluginRepository(androidContext()) }
 
     // Loader - 需要OkHttpClient、MemoryBankService和SettingsStore
-    single { PluginLoader(androidContext(), get<OkHttpClient>(), get<MemoryBankService>(), get<SettingsStore>()) }
+    single { PluginLoader(androidContext(), get<OkHttpClient>(), get<MemoryBankService>(), get<SettingsStore>(), get<TTSManager>(), get<PluginRepository>()) }
 
     // Manager
     single { PluginManager(androidContext(), get(), get(), get(), get()) }

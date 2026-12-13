@@ -18,18 +18,28 @@ import me.rerere.rikkahub.data.model.Sticker
 private const val USER_STICKER_MARKER = "orangechat_user_sticker"
 private const val USER_STICKER_NAME = "sticker_name"
 
+internal fun Sticker.toStickerMarkdown(): String {
+    val alt = buildString {
+        for (character in name.ifBlank { "表情包" }) {
+            if (character in "\\[]*_~`<&") append('\\')
+            append(character)
+        }
+    }
+    return "![$alt]($url)"
+}
+
 fun Sticker.toUserStickerMessage(): UIMessagePart.Text = UIMessagePart.Text(
-    text = "![${name.replace("]", "\\]")}]($url)",
+    text = toStickerMarkdown(),
     metadata = buildJsonObject {
         put(USER_STICKER_MARKER, true)
-        put(USER_STICKER_NAME, name)
+        put(USER_STICKER_NAME, name.ifBlank { "表情包" })
     },
 )
 
 private fun UIMessagePart.Text.userStickerNameOrNull(): String? {
     val data = metadata ?: return null
     if (data[USER_STICKER_MARKER]?.jsonPrimitive?.booleanOrNull != true) return null
-    return data[USER_STICKER_NAME]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+    return data[USER_STICKER_NAME]?.jsonPrimitive?.contentOrNull?.ifBlank { "表情包" } ?: "表情包"
 }
 
 /**

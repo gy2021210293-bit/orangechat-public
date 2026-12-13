@@ -6,10 +6,10 @@
 
 package me.rerere.rikkahub.ui.components.ui
 
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import me.rerere.rikkahub.ui.theme.ChatFrostedAlertDialog
 
 @Composable
 fun RikkaConfirmDialog(
@@ -19,13 +19,15 @@ fun RikkaConfirmDialog(
     dismissText: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    frosted: Boolean = false,
     text: @Composable () -> Unit,
 ) {
     if (!show) {
         return
     }
 
-    AlertDialog(
+    ChatFrostedAlertDialog(
+        frosted = frosted,
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = text,

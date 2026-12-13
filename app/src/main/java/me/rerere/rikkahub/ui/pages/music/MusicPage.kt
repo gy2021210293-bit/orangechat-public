@@ -1,4 +1,4 @@
-/*
+﻿/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -8,6 +8,9 @@ package me.rerere.rikkahub.ui.pages.music
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,17 +39,20 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -78,9 +84,12 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft02
+import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Download04
+import androidx.compose.ui.graphics.Color
 import me.rerere.hugeicons.stroke.Favourite
+import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.MusicNote01
 import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Next
@@ -89,6 +98,7 @@ import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.Previous
 import me.rerere.hugeicons.stroke.Repeat
 import me.rerere.hugeicons.stroke.RepeatOne01
+import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Shuffle
 import me.rerere.hugeicons.stroke.Stop
 import me.rerere.rikkahub.Screen
@@ -107,6 +117,7 @@ import me.rerere.rikkahub.data.music.PlayState
 import me.rerere.rikkahub.data.music.PlaybackLane
 import me.rerere.rikkahub.ui.context.LocalCurrentAssistant
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -131,6 +142,7 @@ fun MusicPage() {
     BackHandler(enabled = openedPlaylistId != null) { openedPlaylistId = null }
 
     Scaffold(
+        containerColor = CustomColors.topBarColors.containerColor,
         topBar = {
             TopAppBar(
                 title = {
@@ -154,9 +166,7 @@ fun MusicPage() {
                         Icon(imageVector = HugeIcons.ArrowLeft02, contentDescription = "返回")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
+                colors = CustomColors.topBarColors,
             )
         }
     ) { innerPadding ->
@@ -188,9 +198,9 @@ fun MusicPage() {
                     modifier = Modifier.weight(1f),
                 )
             } else {
-                TabRow(
+                PrimaryTabRow(
                     selectedTabIndex = selectedTab,
-                    containerColor = MaterialTheme.colorScheme.background,
+                    containerColor = CustomColors.topBarColors.containerColor,
                 ) {
                     tabs.forEachIndexed { index, title ->
                         Tab(
@@ -242,23 +252,44 @@ private fun CompactPlayerBar(
     val song = playbackState.currentSong
     Card(
         onClick = onOpen,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = CustomColors.cardColorsOnSurfaceContainer,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!song?.coverUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = song?.coverUrl,
                     contentDescription = null,
-                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp)),
                     contentScale = ContentScale.Crop,
                 )
             } else {
-                Icon(HugeIcons.MusicNote03, contentDescription = null, modifier = Modifier.size(40.dp))
+                Surface(
+                    modifier = Modifier.size(44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = HugeIcons.MusicNote03,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -289,6 +320,28 @@ private fun CompactPlayerBar(
     }
 }
 
+@Composable
+private fun FilledHeartIcon(
+    modifier: Modifier = Modifier,
+    color: Color = Color.Red,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.5f, h * 0.88f)
+            cubicTo(w * 0.1f, h * 0.6f, 0f, h * 0.38f, 0f, h * 0.24f)
+            cubicTo(0f, h * 0.08f, w * 0.12f, 0f, w * 0.28f, 0f)
+            cubicTo(w * 0.38f, 0f, w * 0.46f, h * 0.08f, w * 0.5f, h * 0.18f)
+            cubicTo(w * 0.54f, h * 0.08f, w * 0.62f, 0f, w * 0.72f, 0f)
+            cubicTo(w * 0.88f, 0f, w, h * 0.08f, w, h * 0.24f)
+            cubicTo(w, h * 0.38f, w * 0.9f, h * 0.6f, w * 0.5f, h * 0.88f)
+            close()
+        }
+        drawPath(path = path, color = color)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MusicPlayerPage() {
@@ -303,6 +356,15 @@ fun MusicPlayerPage() {
     var playlists by remember { mutableStateOf<List<NeteasePlaylist>>(emptyList()) }
     var loadingPlaylists by remember { mutableStateOf(false) }
     var savingPlaylistId by remember { mutableStateOf<Long?>(null) }
+    var likedSongIds by remember { mutableStateOf(musicClient.getCachedLikedSongIds() ?: emptySet()) }
+    var isLiking by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val fetched = runCatching { musicClient.getLikedSongIds() }.getOrNull()
+        if (fetched != null) {
+            likedSongIds = fetched
+        }
+    }
 
     if (songToSave != null) {
         AlertDialog(
@@ -349,15 +411,54 @@ fun MusicPlayerPage() {
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = CustomColors.topBarColors.containerColor,
         topBar = {
             TopAppBar(
                 title = { Text("正在播放") },
+                colors = CustomColors.topBarColors,
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(HugeIcons.ArrowLeft02, contentDescription = "返回")
                     }
                 },
                 actions = {
+                    val currentSong = playbackState.currentSong
+                    val isLiked = currentSong != null && currentSong.id in likedSongIds
+                    // 网易云红心喜爱（实心红心 vs 描边灰心）
+                    IconButton(
+                        onClick = {
+                            if (currentSong == null || isLiking) return@IconButton
+                            isLiking = true
+                            scope.launch {
+                                val targetLike = !isLiked
+                                val res = runCatching { musicClient.likeSong(currentSong.id, targetLike) }
+                                if (res.getOrDefault(false)) {
+                                    likedSongIds = if (targetLike) likedSongIds + currentSong.id else likedSongIds - currentSong.id
+                                    snackbarHostState.showSnackbar(if (targetLike) "已添加到网易云【我喜欢的音乐】❤️" else "已从网易云【我喜欢的音乐】移除")
+                                } else {
+                                    val errMsg = res.exceptionOrNull()?.message ?: "操作失败，网易云返回异常"
+                                    snackbarHostState.showSnackbar(errMsg)
+                                }
+                                isLiking = false
+                            }
+                        },
+                        enabled = currentSong != null,
+                    ) {
+                        if (isLiked) {
+                            FilledHeartIcon(
+                                modifier = Modifier.size(24.dp),
+                                color = Color.Red,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = HugeIcons.Favourite,
+                                contentDescription = "添加到我喜欢的音乐",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    // 添加到其他自建歌单
                     IconButton(
                         onClick = {
                             songToSave = playbackState.currentSong
@@ -375,7 +476,7 @@ fun MusicPlayerPage() {
                         },
                         enabled = playbackState.currentSong != null,
                     ) {
-                        Icon(HugeIcons.Favourite, contentDescription = "收藏到网易云歌单")
+                        Icon(HugeIcons.Folder01, contentDescription = "添加到其他网易云歌单")
                     }
                 },
             )
@@ -436,10 +537,9 @@ private fun PlayerHeroSection(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        shape = RoundedCornerShape(20.dp),
+        colors = CustomColors.cardColorsOnSurfaceContainer,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
     ) {
         Column(
             modifier = Modifier
@@ -683,10 +783,11 @@ private fun QueueTabView(
     var searchQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
     var searchResults by remember { mutableStateOf<List<NeteaseSong>>(emptyList()) }
+    var searchError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val queue = playbackState.queue
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
         // 搜索加歌输入栏
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -697,18 +798,32 @@ private fun QueueTabView(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("搜索歌曲加入队列…") },
+                leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
                 singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = CustomColors.cardColorsOnSurfaceContainer.containerColor,
+                    unfocusedContainerColor = CustomColors.cardColorsOnSurfaceContainer.containerColor,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                ),
                 modifier = Modifier.weight(1f),
             )
             FilledTonalButton(
                 enabled = searchQuery.isNotBlank() && !isSearching,
+                shape = RoundedCornerShape(14.dp),
                 onClick = {
                     scope.launch {
                         isSearching = true
+                        searchError = null
                         try {
                             searchResults = withContext(Dispatchers.IO) {
                                 musicClient.searchSongs(searchQuery.trim(), limit = 10)
                             }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            searchResults = emptyList()
+                            searchError = e.message ?: "搜索失败，请稍后重试"
                         } finally {
                             isSearching = false
                         }
@@ -719,57 +834,71 @@ private fun QueueTabView(
             }
         }
 
+        searchError?.let { error ->
+            Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+        }
+
         // 搜索结果卡片
         if (searchResults.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                colors = CustomColors.cardColorsOnSurfaceContainer,
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("搜索结果：", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = { searchResults = emptyList() }, modifier = Modifier.size(24.dp)) {
-                            Icon(imageVector = HugeIcons.Cancel01, contentDescription = "关闭")
+                        Text("搜索结果", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                        IconButton(onClick = { searchResults = emptyList() }, modifier = Modifier.size(28.dp)) {
+                            Icon(imageVector = HugeIcons.Cancel01, contentDescription = "关闭", modifier = Modifier.size(16.dp))
                         }
                     }
-                    searchResults.forEach { song ->
+                    searchResults.forEachIndexed { index, song ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(song.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(song.artists, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(song.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(song.artists, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { sessionManager.playDirect(song, actor = "user") }) {
+                                TextButton(onClick = { sessionManager.playDirect(song, actor = "user") }, contentPadding = PaddingValues(horizontal = 8.dp)) {
                                     Text("播放")
                                 }
-                                TextButton(onClick = {
-                                    sessionManager.addToQueue(song)
-                                    searchResults = emptyList()
-                                    searchQuery = ""
-                                }) {
+                                TextButton(
+                                    onClick = {
+                                        sessionManager.addToQueue(song)
+                                        searchResults = emptyList()
+                                        searchQuery = ""
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                ) {
                                     Text("加队列")
                                 }
                             }
+                        }
+                        if (index < searchResults.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                         }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // 队列头部
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -778,13 +907,33 @@ private fun QueueTabView(
                 PlaybackLane.PLAYLIST -> "通道: 歌单循环"
                 PlaybackLane.QUEUE -> "通道: 自定义队列"
             }
-            Text(
-                text = "播放队列 (${queue.size} 首) · $laneDesc",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ProvideTextStyle(MaterialTheme.typography.titleSmallEmphasized) {
+                    Text(
+                        text = "播放队列 (${queue.size} 首)",
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Text(
+                        text = laneDesc,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            }
             if (queue.isNotEmpty()) {
-                TextButton(onClick = { sessionManager.clearQueue() }) {
+                TextButton(
+                    onClick = { sessionManager.clearQueue() },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
                     Text("清空队列")
                 }
             }
@@ -792,33 +941,57 @@ private fun QueueTabView(
 
         if (queue.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "队列暂无歌曲\n可在上方搜索或从“我的歌单”/“今日私选”中添加",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CustomColors.cardColorsOnSurfaceContainer,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp, horizontal = 20.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "队列暂无歌曲\n可在上方搜索或从“我的歌单”/“今日私选”中添加",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                contentPadding = PaddingValues(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 8.dp),
             ) {
                 items(queue) { song ->
                     val isCurrent = song.id == playbackState.currentSong?.id
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isCurrent) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                        } else {
+                            CustomColors.cardColorsOnSurfaceContainer.containerColor
+                        },
+                        border = BorderStroke(
+                            0.5.dp,
+                            if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 val idx = queue.indexOfFirst { it.id == song.id }
                                 if (idx >= 0) sessionManager.playFromLane(PlaybackLane.QUEUE, idx)
                             },
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -834,7 +1007,7 @@ private fun QueueTabView(
                                 Text(
                                     text = song.name,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -871,64 +1044,111 @@ private fun PlaylistsTabView(
     var importError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "助手歌单 (${playlists.size})",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            FilledTonalButton(onClick = { showImportDialog = true }) {
+            ProvideTextStyle(MaterialTheme.typography.titleSmallEmphasized) {
+                Text(
+                    text = "助手歌单 (${playlists.size})",
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            FilledTonalButton(
+                onClick = { showImportDialog = true },
+                shape = RoundedCornerShape(12.dp),
+            ) {
                 Icon(imageVector = HugeIcons.Download04, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text("导入歌单")
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         if (playlists.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "当前助手暂无导入歌单\n点击右上角可输入网易云公开歌单链接或 ID 导入",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CustomColors.cardColorsOnSurfaceContainer,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp, horizontal = 20.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "当前助手暂无导入歌单\n点击右上角可输入网易云公开歌单链接或 ID 导入",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 items(playlists, key = { it.playlistId }) { pl ->
                     Card(
-                        modifier = Modifier.fillMaxWidth().clickable { onOpenPlaylist(pl.playlistId) },
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { onOpenPlaylist(pl.playlistId) },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CustomColors.cardColorsOnSurfaceContainer,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             if (pl.coverUrl.isNotBlank()) {
                                 AsyncImage(
                                     model = pl.coverUrl,
                                     contentDescription = null,
-                                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(10.dp)),
                                     contentScale = ContentScale.Crop,
                                 )
+                            } else {
+                                Surface(
+                                    modifier = Modifier.size(48.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = HugeIcons.MusicNote03,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(
                                     text = pl.name,
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -938,7 +1158,12 @@ private fun PlaylistsTabView(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Text("查看", style = MaterialTheme.typography.labelMedium)
+                            Icon(
+                                imageVector = HugeIcons.ArrowRight01,
+                                contentDescription = "查看",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 }
@@ -958,6 +1183,7 @@ private fun PlaylistsTabView(
                         onValueChange = { importInput = it },
                         placeholder = { Text("例如 24381616 或分享链接") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     importError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -1076,30 +1302,35 @@ private fun PlaylistDetailView(
 
     LazyColumn(
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(vertical = 12.dp),
     ) {
         item(key = "header") {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CustomColors.cardColorsOnSurfaceContainer,
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (playlist.coverUrl.isNotBlank()) {
                         AsyncImage(
                             model = playlist.coverUrl,
                             contentDescription = null,
-                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
+                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)),
                             contentScale = ContentScale.Crop,
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(playlist.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("${playlist.trackCount} 首歌曲", style = MaterialTheme.typography.bodySmall)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(playlist.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text("${playlist.trackCount} 首歌曲", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     FilledTonalButton(
                         enabled = !refreshing && songs.isNotEmpty(),
+                        shape = RoundedCornerShape(12.dp),
                         onClick = { sessionManager.playAll(songs, 0) },
                     ) {
                         Text(if (songs.size < playlist.trackCount) "播放已载入" else "播放全部")
@@ -1146,22 +1377,33 @@ private fun PlaylistDetailView(
 
         itemsIndexed(songs, key = { index, _ -> index }) { index, song ->
             Card(
-                modifier = Modifier.fillMaxWidth().clickable {
-                    sessionManager.playDirect(song, actor = "user")
-                },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { sessionManager.playDirect(song, actor = "user") },
+                shape = RoundedCornerShape(16.dp),
+                colors = CustomColors.cardColorsOnSurfaceContainer,
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
                         "${index + 1}. ${song.name} - ${song.artists}",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Icon(imageVector = HugeIcons.Play, contentDescription = "播放", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        imageVector = HugeIcons.Play,
+                        contentDescription = "播放",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
         }
@@ -1174,6 +1416,7 @@ private fun DailyDiscoveryTabView(
     assistantId: String,
     dailyDiscoveryService: DailyDiscoveryService,
     sessionManager: MusicSessionManager,
+    musicDao: MusicDao = koinInject(),
 ) {
     var loading by remember { mutableStateOf(true) }
     var discoveryTitle by remember { mutableStateOf("") }
@@ -1189,7 +1432,15 @@ private fun DailyDiscoveryTabView(
                 val entity = dailyDiscoveryService.getTodayDiscovery(assistantId, forceRefresh = force)
                 discoveryTitle = entity.title
                 discoverySubtitle = entity.subtitle
-                discoverySongs = dailyDiscoveryService.parseSongs(entity)
+                val songs = dailyDiscoveryService.parseSongs(entity)
+                discoverySongs = songs
+                // 从 DB 恢复已有的反馈状态，修复切出重进后 feedbackMap 被重置的问题
+                val existingFeedbacks = musicDao.getFeedbacks(assistantId, limit = 500)
+                val songIds = songs.map { it.id }.toSet()
+                feedbackMap = existingFeedbacks
+                    .filter { it.songId in songIds }
+                    .groupBy { it.songId }
+                    .mapValues { (_, entries) -> entries.maxBy { it.createdAt }.action }
             } finally {
                 loading = false
             }
@@ -1210,29 +1461,39 @@ private fun DailyDiscoveryTabView(
         return
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
         // 私选头部卡片
         Card(
             modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(discoveryTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(discoverySubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                        Text(
+                            discoverySubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                        )
                     }
-                    FilledTonalButton(onClick = { loadDiscovery(force = true) }) {
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalButton(
+                        onClick = { loadDiscovery(force = true) },
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
                         Text("换一批")
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                FilledTonalButton(
+                Button(
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
                     onClick = {
                         val neteaseSongs = discoverySongs.map { s ->
                             NeteaseSong(
@@ -1244,7 +1505,7 @@ private fun DailyDiscoveryTabView(
                             )
                         }
                         sessionManager.playAll(neteaseSongs, 0)
-                    }
+                    },
                 ) {
                     Icon(imageVector = HugeIcons.Play, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -1253,12 +1514,12 @@ private fun DailyDiscoveryTabView(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // 歌曲列表
         LazyColumn(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 16.dp),
         ) {
             items(discoverySongs) { song ->
@@ -1275,40 +1536,46 @@ private fun DailyDiscoveryTabView(
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CustomColors.cardColorsOnSurfaceContainer,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             if (song.coverUrl.isNotBlank()) {
                                 AsyncImage(
                                     model = song.coverUrl,
                                     contentDescription = null,
-                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+                                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
                                     contentScale = ContentScale.Crop,
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
                                         text = song.name,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
                                     )
                                     Surface(
-                                        shape = RoundedCornerShape(4.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         color = MaterialTheme.colorScheme.secondaryContainer,
                                     ) {
                                         Text(
                                             text = song.tag,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                         )
                                     }
                                 }
@@ -1321,49 +1588,66 @@ private fun DailyDiscoveryTabView(
                                 )
                             }
                             IconButton(onClick = { sessionManager.playDirect(neteaseSong, actor = "user") }) {
-                                Icon(imageVector = HugeIcons.Play, contentDescription = "播放")
+                                Icon(
+                                    imageVector = HugeIcons.Play,
+                                    contentDescription = "播放",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         }
 
                         if (song.reason.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "“${song.reason}”",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ) {
+                                Text(
+                                    text = "“${song.reason}”",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                )
+                            }
                         }
 
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         // 反馈栏
-                        Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            TextButton(onClick = {
-                                sessionManager.addToQueue(neteaseSong)
-                            }) {
+                            TextButton(
+                                onClick = { sessionManager.addToQueue(neteaseSong) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
                                 Text("加队列", style = MaterialTheme.typography.labelSmall)
                             }
-                            TextButton(onClick = {
-                                scope.launch {
-                                    dailyDiscoveryService.recordFeedback(assistantId, song, "like")
-                                    feedbackMap = feedbackMap + (song.id to "like")
-                                }
-                            }) {
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        dailyDiscoveryService.recordFeedback(assistantId, song, "like")
+                                        feedbackMap = feedbackMap + (song.id to "like")
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
                                 Text(
                                     text = if (currentAction == "like") "已喜欢 ❤️" else "喜欢",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (currentAction == "like") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            TextButton(onClick = {
-                                scope.launch {
-                                    dailyDiscoveryService.recordFeedback(assistantId, song, "less")
-                                    feedbackMap = feedbackMap + (song.id to "less")
-                                }
-                            }) {
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        dailyDiscoveryService.recordFeedback(assistantId, song, "less")
+                                        feedbackMap = feedbackMap + (song.id to "less")
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
                                 Text(
                                     text = if (currentAction == "less") "已减少 ❌" else "减少此类",
                                     style = MaterialTheme.typography.labelSmall,

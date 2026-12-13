@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -7,6 +7,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,6 +18,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -52,6 +56,7 @@ import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
@@ -60,19 +65,32 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -88,8 +106,14 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import com.dokar.sonner.ToastType
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.materials.HazeMaterials
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -102,11 +126,13 @@ import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowUp02
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.FullScreen
+import me.rerere.hugeicons.stroke.Happy01
 import me.rerere.hugeicons.stroke.Voice
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.datastore.getCurrentChatModel
 import me.rerere.rikkahub.data.datastore.getQuickMessagesOfAssistant
@@ -117,6 +143,9 @@ import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Sticker
 import me.rerere.rikkahub.service.VoiceCallService
 import me.rerere.rikkahub.ui.components.ui.KeepScreenOn
+import me.rerere.rikkahub.ui.components.ui.FROSTED_LIGHT_MODAL_ALPHA
+import me.rerere.rikkahub.ui.components.ui.chatDelicateGlassRim
+import me.rerere.rikkahub.ui.components.ui.crystalGlassHazeStyle
 import me.rerere.rikkahub.ui.components.ui.toComposeColor
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionRecordAudio
@@ -131,8 +160,15 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.ui.pages.share.handler.SharedPostLinkRules
+import me.rerere.rikkahub.ui.theme.EnableChatWindowBlur
+import me.rerere.rikkahub.ui.theme.LocalChatCrystalGlass
+import me.rerere.rikkahub.ui.theme.rememberChatWindowBlurEnabled
+import me.rerere.rikkahub.ui.theme.buildPreBlurredWallpaper
+import me.rerere.rikkahub.ui.theme.chatCrystalGlassLight
+import me.rerere.rikkahub.ui.theme.chatUiTokens
 import me.rerere.rikkahub.utils.SoundEffectPlayer
 import org.koin.compose.koinInject
+import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import java.io.File
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
@@ -156,6 +192,7 @@ fun ChatInput(
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateSearchService: (Int) -> Unit,
     onCompressContext: (additionalPrompt: String, targetTokens: Int, keepRecentMessages: Int) -> Job,
+    onOmitToolInteractions: (keepRecentGroups: Int) -> Job,
     onCancelClick: () -> Unit,
     onSendClick: () -> Unit,
     onLongSendClick: () -> Unit,
@@ -163,10 +200,18 @@ fun ChatInput(
     onReadSharedLink: ((String) -> Unit)? = null,
     onVoiceMessage: ((url: String, duration: Long, transcript: String) -> Unit)? = null,
     autoStartVoice: Boolean = false,
+    onVoiceCall: (() -> Unit)? = null,
 ) {
     val toaster = LocalToaster.current
-    val assistant = settings.getCurrentAssistant()
-    val hazeTintColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val assistant = settings.getAssistantById(conversation.assistantId) ?: settings.getCurrentAssistant()
+    val workspaceRepository: WorkspaceRepository = koinInject()
+    val workspaceId = conversation.workspaceId ?: assistant.workspaceId
+    var inputFocused by remember(conversation.id) { mutableStateOf(false) }
+    val enableSearchMsg = stringResource(R.string.web_search_enabled)
+    val disableSearchMsg = stringResource(R.string.web_search_disabled)
+    val defaultInputColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val customInputColor = settings.displaySetting.inputFieldColor?.let { it.toComposeColor() }
+    val inputColor = customInputColor ?: defaultInputColor
 
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -186,11 +231,13 @@ fun ChatInput(
     var expand by remember { mutableStateOf(ExpandState.Collapsed) }
     var showInjectionSheet by remember { mutableStateOf(false) }
     var showCompressDialog by remember { mutableStateOf(false) }
+    var showOmitDialog by remember { mutableStateOf(false) }
     var showStickerPicker by remember { mutableStateOf(false) }
     fun dismissExpand() {
         expand = ExpandState.Collapsed
         showInjectionSheet = false
         showCompressDialog = false
+        showOmitDialog = false
     }
 
     fun expandToggle(type: ExpandState) {
@@ -263,84 +310,86 @@ fun ChatInput(
         }
     }
 
-    // Camera launcher
-    var cameraOutputUri by remember { mutableStateOf<Uri?>(null) }
-    var cameraOutputFile by remember { mutableStateOf<File?>(null) }
-    val (_, launchCameraCrop) = useCropLauncher(
-        onCroppedImageReady = { croppedUri ->
-            state.addImages(filesManager.createChatFilesByContents(listOf(croppedUri)))
-            dismissExpand()
-        },
-        onCleanup = {
-            cameraOutputFile?.delete()
-            cameraOutputFile = null
-            cameraOutputUri = null
-        }
+    val imageScope = rememberCoroutineScope()
+    suspend fun addChatImages(uris: List<Uri>) {
+        val images = withContext(Dispatchers.IO) { filesManager.createChatFilesByContents(uris) }
+        state.addImages(images)
+        dismissExpand()
+    }
+
+    var cameraOutputUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var cameraOutputPath by rememberSaveable { mutableStateOf<String?>(null) }
+    fun cleanCameraOutput() {
+        cameraOutputPath?.let { File(it).delete() }
+        cameraOutputPath = null
+        cameraOutputUri = null
+    }
+
+    val launchCameraCrop = useCropLauncher(
+        onCroppedImageReady = { addChatImages(listOf(it)) },
+        onCleanup = ::cleanCameraOutput,
     )
-    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { captureSuccessful ->
-        if (captureSuccessful && cameraOutputUri != null) {
-            if (settings.displaySetting.skipCropImage) {
-                state.addImages(filesManager.createChatFilesByContents(listOf(cameraOutputUri!!)))
-                cameraOutputFile?.delete()
-                cameraOutputFile = null
-                cameraOutputUri = null
-                dismissExpand()
-            } else {
-                launchCameraCrop(cameraOutputUri!!)
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val uri = cameraOutputUri
+        if (!success || uri == null) {
+            cleanCameraOutput()
+        } else if (settings.displaySetting.skipCropImage) {
+            imageScope.launch {
+                try {
+                    addChatImages(listOf(uri))
+                } finally {
+                    cleanCameraOutput()
+                }
             }
         } else {
-            cameraOutputFile?.delete()
-            cameraOutputFile = null
-            cameraOutputUri = null
+            launchCameraCrop(uri)
         }
     }
     val onLaunchCamera: () -> Unit = {
-        cameraOutputFile = context.cacheDir.resolve("camera_${Uuid.random()}.jpg")
-        cameraOutputUri = FileProvider.getUriForFile(
-            context, "${context.packageName}.fileprovider", cameraOutputFile!!
-        )
-        cameraLauncher.launch(cameraOutputUri!!)
+        val file = context.cacheDir.resolve("camera_${Uuid.random()}.jpg")
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        cameraOutputPath = file.absolutePath
+        cameraOutputUri = uri
+        cameraLauncher.launch(uri)
     }
 
-    // Image picker launcher
-    var preCropTempFile by remember { mutableStateOf<File?>(null) }
-    val (_, launchImageCrop) = useCropLauncher(
-        onCroppedImageReady = { croppedUri ->
-            state.addImages(filesManager.createChatFilesByContents(listOf(croppedUri)))
-            dismissExpand()
-        },
+    var preCropTempPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val launchImageCrop = useCropLauncher(
+        onCroppedImageReady = { addChatImages(listOf(it)) },
         onCleanup = {
-            preCropTempFile?.delete()
-            preCropTempFile = null
-        }
+            preCropTempPath?.let { File(it).delete() }
+            preCropTempPath = null
+        },
     )
     val imagePickerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selectedUris ->
-            if (selectedUris.isNotEmpty()) {
-                Log.d("ImagePickButton", "Selected URIs: $selectedUris")
-                if (settings.displaySetting.skipCropImage) {
-                    state.addImages(filesManager.createChatFilesByContents(selectedUris))
-                    dismissExpand()
-                } else {
-                    if (selectedUris.size == 1) {
-                        val tempFile = File(context.appTempFolder, "pick_temp_${System.currentTimeMillis()}.jpg")
-                        runCatching {
-                            context.contentResolver.openInputStream(selectedUris.first())?.use { input ->
-                                tempFile.outputStream().use { output -> input.copyTo(output) }
-                            }
-                            preCropTempFile = tempFile
-                            launchImageCrop(tempFile.toUri())
-                        }.onFailure {
-                            Log.e("ImagePickButton", "Failed to copy image to temp, falling back", it)
-                            launchImageCrop(selectedUris.first())
-                        }
-                    } else {
-                        state.addImages(filesManager.createChatFilesByContents(selectedUris))
-                        dismissExpand()
-                    }
+            if (selectedUris.isEmpty()) return@rememberLauncherForActivityResult
+            imageScope.launch {
+                if (settings.displaySetting.skipCropImage || selectedUris.size > 1) {
+                    addChatImages(selectedUris)
+                    return@launch
                 }
-            } else {
-                Log.d("ImagePickButton", "No images selected")
+
+                val source = selectedUris.single()
+                val tempFile = context.appTempFolder.resolve("pick_temp_${Uuid.random()}")
+                var handedToCrop = false
+                try {
+                    withContext(Dispatchers.IO) {
+                        checkNotNull(context.contentResolver.openInputStream(source)).use { input ->
+                            tempFile.outputStream().use { output -> input.copyTo(output) }
+                        }
+                    }
+                    preCropTempPath = tempFile.absolutePath
+                    launchImageCrop(tempFile.toUri())
+                    handedToCrop = true
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.e("ImagePickButton", "Failed to copy image to temp, falling back", error)
+                    launchImageCrop(source)
+                } finally {
+                    if (!handedToCrop) tempFile.delete()
+                }
             }
         }
 
@@ -478,18 +527,27 @@ fun ChatInput(
 
     // Collapse when ime is visible
     val imeVisile = WindowInsets.isImeVisible
-    LaunchedEffect(imeVisile, showInjectionSheet, showCompressDialog) {
-        if (imeVisile && !showInjectionSheet && !showCompressDialog) {
+    LaunchedEffect(imeVisile, showInjectionSheet, showCompressDialog, showOmitDialog) {
+        if (imeVisile && !showInjectionSheet && !showCompressDialog && !showOmitDialog) {
             dismissExpand()
         }
     }
 
-    // Load input background image
     val inputBgPath = settings.displaySetting.inputBackgroundPath
-    val inputBgBitmap = remember(inputBgPath) {
-        if (inputBgPath.isNotBlank() && File(inputBgPath).exists()) {
-            android.graphics.BitmapFactory.decodeFile(inputBgPath)?.asImageBitmap()
-        } else null
+    var inputBgBitmap by remember(inputBgPath) { mutableStateOf<ImageBitmap?>(null) }
+    var inputBgSize by remember { mutableStateOf(IntSize.Zero) }
+    val inputBlurRadiusPx = with(LocalDensity.current) { 6.dp.toPx() }
+    LaunchedEffect(inputBgPath, inputBgSize, defaultInputColor, inputBlurRadiusPx) {
+        if (inputBgPath.isNotBlank() && inputBgSize != IntSize.Zero) {
+            inputBgBitmap = buildPreBlurredWallpaper(
+                context = context,
+                model = File(inputBgPath),
+                rootSize = inputBgSize,
+                backgroundColor = defaultInputColor,
+                backgroundOpacity = 1f,
+                blurRadiusPx = inputBlurRadiusPx,
+            )
+        }
     }
 
     Surface(
@@ -537,38 +595,111 @@ fun ChatInput(
                     }
                 }
             }
-            // Input area with optional background image
+            // The custom input image is blurred before it is drawn over the surface.
+            val chatTokens = MaterialTheme.chatUiTokens
+            val inputShape = MaterialTheme.shapes.largeIncreased
+            val crystal = LocalChatCrystalGlass.current
+            val crystalLight = chatCrystalGlassLight(withSheen = true, delicate = true)
+            val colors = MaterialTheme.colorScheme
+            val shadowTint = lerp(colors.onSurface, colors.primary, 0.22f)
+            val inputDecoration = if (crystal) {
+                Modifier.chatDelicateGlassRim(inputShape, shadowTint)
+            } else {
+                Modifier.shadow(
+                    elevation = 6.dp,
+                    shape = inputShape,
+                    clip = false,
+                    ambientColor = chatTokens.glassShadowColor,
+                    spotColor = chatTokens.glassShadowColor,
+                )
+            }
+            val inputImageScrimColor = MaterialTheme.colorScheme.surfaceContainerLowest
+            val shouldBlurInput = settings.displaySetting.enableBlurEffect ||
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            val background = inputBgBitmap
+            val backdrop = when {
+                background != null -> Modifier
+                shouldBlurInput -> Modifier.hazeEffect(
+                    state = hazeState,
+                    style = when {
+                        crystal && customInputColor != null -> crystalGlassHazeStyle(
+                            surfaceColor = customInputColor,
+                            surfaceAlpha = customInputColor.alpha * 0.78f,
+                            fallbackAlpha = customInputColor.alpha,
+                        )
+                        crystal -> crystalGlassHazeStyle(
+                            surfaceAlpha = 0.48f,
+                            fallbackAlpha = 0.68f,
+                            blurRadius = 22.dp,
+                        )
+                        customInputColor != null -> HazeStyle(
+                            backgroundColor = defaultInputColor,
+                            tint = HazeTint(customInputColor.copy(alpha = customInputColor.alpha * 0.78f)),
+                            blurRadius = 24.dp,
+                            fallbackTint = HazeTint(customInputColor),
+                        )
+                        else -> HazeMaterials.regular(containerColor = defaultInputColor.copy(alpha = 0.56f))
+                    },
+                )
+                crystal && customInputColor == null ->
+                    Modifier.background(Color.White.copy(alpha = 0.68f))
+                else -> Modifier.background(inputColor)
+            }
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.largeIncreased)
-                    .then(
-                        if (settings.displaySetting.enableBlurEffect) Modifier.hazeEffect(
-                            state = hazeState,
-                            style = HazeMaterials.ultraThin(containerColor = hazeTintColor)
-                        )
-                        else Modifier
-                    ),
-                shape = MaterialTheme.shapes.largeIncreased,
+                    .then(inputDecoration),
+                shape = inputShape,
                 tonalElevation = 0.dp,
-                // When background image is set, make surface transparent so image is visible
-                color = if (inputBgBitmap != null) Color.Transparent
-                    else if (settings.displaySetting.enableBlurEffect) Color.Transparent
-                    else settings.displaySetting.inputFieldColor?.let { it.toComposeColor() } ?: hazeTintColor,
+                border = if (crystal) null else BorderStroke(0.75.dp, chatTokens.glassBorderBrush),
+                color = Color.Transparent,
             ) {
-                // Use Box so background image can match parent size
-                Box {
-                    // Background image inside input area (matches content size exactly)
-                    if (inputBgBitmap != null) {
-                        Image(
-                            bitmap = inputBgBitmap,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .matchParentSize()
-                                .clip(MaterialTheme.shapes.largeIncreased),
-                            contentScale = ContentScale.Crop,
-                            alpha = 1f,
-                        )
+                Box(modifier = Modifier.onSizeChanged { inputBgSize = it }) {
+                    Box(
+                        modifier = Modifier.matchParentSize()
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithCache {
+                                val fade = if (crystal && customInputColor == null && background == null) {
+                                    Brush.verticalGradient(
+                                        0f to inputColor.copy(alpha = 0.62f),
+                                        0.45f to inputColor.copy(alpha = 0.84f),
+                                        1f to inputColor.copy(alpha = 0.96f),
+                                    )
+                                } else {
+                                    Brush.verticalGradient(
+                                        0f to inputColor.copy(alpha = 0.18f),
+                                        0.45f to inputColor.copy(alpha = 0.46f),
+                                        1f to inputColor.copy(alpha = 0.90f),
+                                    )
+                                }
+                                onDrawWithContent {
+                                    drawContent()
+                                    drawRect(brush = fade, blendMode = BlendMode.DstIn)
+                                }
+                            }
+                            .then(backdrop)
+                    ) {
+                        if (background != null) {
+                            Image(
+                                bitmap = background,
+                                contentDescription = null,
+                                modifier = Modifier.matchParentSize(),
+                                contentScale = ContentScale.FillBounds,
+                            )
+                            Box(
+                                Modifier.matchParentSize().background(
+                                    Brush.verticalGradient(
+                                        0f to inputImageScrimColor.copy(alpha = 0.08f),
+                                        0.55f to inputImageScrimColor.copy(alpha = 0.20f),
+                                        1f to inputImageScrimColor.copy(alpha = 0.54f),
+                                    )
+                                )
+                            )
+                        }
+                        if (crystal) Box(Modifier.matchParentSize().then(crystalLight))
+                    }
+                    if (inputFocused && expand == ExpandState.Collapsed && workspaceId != null) {
+                        WorkspacePathSuggestions(workspaceRepository, workspaceId, conversation.workspaceCwd, state.textContent)
                     }
                     Column(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -580,9 +711,13 @@ fun ChatInput(
 
                         TextInputRow(
                             state = state,
+                            customBackgroundColor = customInputColor.takeIf { background == null },
+                            hasBackgroundImage = background != null,
+                            onFocusChanged = { inputFocused = it },
                             onSendMessage = { sendMessage() }
                         )
 
+                        CompositionLocalProvider(LocalContentColor provides chatTokens.toolbarIconTint) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -594,7 +729,8 @@ fun ChatInput(
                                 modifier = Modifier
                                     .weight(1f)
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
                                 // Model Picker
                                 ModelSelector(
@@ -606,31 +742,25 @@ fun ChatInput(
                                     },
                                     type = ModelType.CHAT,
                                     onlyIcon = true,
-                                    modifier = Modifier,
+                                    modifier = Modifier.size(40.dp),
                                 )
 
-                                // Search
-                                val enableSearchMsg = stringResource(R.string.web_search_enabled)
-                                val disableSearchMsg = stringResource(R.string.web_search_disabled)
-                                val chatModel = settings.getCurrentChatModel()
-                                SearchPickerButton(
-                                    enableSearch = enableSearch,
-                                    settings = settings,
-                                    onToggleSearch = { enabled ->
-                                        onToggleSearch(enabled)
-                                        toaster.show(
-                                            message = if (enabled) enableSearchMsg else disableSearchMsg,
-                                            duration = 1.seconds,
-                                            type = if (enabled) {
-                                                ToastType.Success
-                                            } else {
-                                                ToastType.Normal
-                                            }
-                                        )
+                                IconButton(
+                                    onClick = {
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        dismissExpand()
+                                        showStickerPicker = true
                                     },
-                                    onUpdateSearchService = onUpdateSearchService,
-                                    model = chatModel,
-                                )
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        HugeIcons.Happy01,
+                                        contentDescription = "表情包",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
 
                                 // Reasoning
                                 val model = settings.getCurrentChatModel()
@@ -689,7 +819,7 @@ fun ChatInput(
                                         Icon(
                                             imageVector = HugeIcons.Voice,
                                             contentDescription = "Voice",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = chatTokens.toolbarIconTint,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -701,13 +831,14 @@ fun ChatInput(
                                 enter = fadeIn() + scaleIn(),
                                 exit = fadeOut() + scaleOut(),
                             ) {
+                                val hasSendContent = !state.isEmpty()
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(30.dp)
+                                        .size(32.dp)
                                         .clip(CircleShape)
                                         .combinedClickable(
-                                            enabled = loading || !state.isEmpty(),
+                                            enabled = loading || hasSendContent,
                                             onClick = {
                                                 dismissExpand()
                                                 sendMessage()
@@ -719,18 +850,23 @@ fun ChatInput(
                                 ) {
                                     val containerColor = when {
                                         loading -> MaterialTheme.colorScheme.errorContainer
-                                        state.isEmpty() -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                        !hasSendContent -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.70f)
                                         else -> MaterialTheme.colorScheme.primary
                                     }
                                     val contentColor = when {
                                         loading -> MaterialTheme.colorScheme.onErrorContainer
-                                        state.isEmpty() -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                        !hasSendContent -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                                         else -> MaterialTheme.colorScheme.onPrimary
                                     }
                                     Surface(
                                         modifier = Modifier.fillMaxSize(),
                                         shape = CircleShape,
                                         color = containerColor,
+                                        border = if (!loading && !hasSendContent) {
+                                            BorderStroke(0.75.dp, chatTokens.glassBorderBrush)
+                                        } else {
+                                            null
+                                        },
                                         content = {})
                                     if (loading) {
                                         KeepScreenOn()
@@ -751,6 +887,7 @@ fun ChatInput(
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
@@ -767,20 +904,28 @@ fun ChatInput(
                     dismissExpand()
                 }
                 if (expand == ExpandState.Files) {
+                    val filesShape = RoundedCornerShape(20.dp)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
+                            .then(if (crystal) Modifier.chatDelicateGlassRim(filesShape, shadowTint) else Modifier)
+                            .clip(filesShape)
                             .then(
-                                if (settings.displaySetting.enableBlurEffect) Modifier.hazeEffect(
+                                if (shouldBlurInput) Modifier.hazeEffect(
                                     state = hazeState,
-                                    style = HazeMaterials.ultraThin()
+                                    style = if (crystal) crystalGlassHazeStyle(
+                                        surfaceAlpha = FROSTED_LIGHT_MODAL_ALPHA,
+                                        fallbackAlpha = FROSTED_LIGHT_MODAL_ALPHA,
+                                    ) else HazeMaterials.regular(containerColor = defaultInputColor.copy(alpha = 0.62f))
                                 )
+                                else if (crystal) Modifier.background(Color.White.copy(alpha = FROSTED_LIGHT_MODAL_ALPHA))
                                 else Modifier
-                            ),
-                        shape = RoundedCornerShape(20.dp),
+                            )
+                            .then(crystalLight),
+                        shape = filesShape,
                         tonalElevation = 0.dp,
-                        color = if (settings.displaySetting.enableBlurEffect) Color.Transparent else hazeTintColor,
+                        border = if (crystal) null else BorderStroke(0.75.dp, chatTokens.glassBorderBrush),
+                        color = if (shouldBlurInput || crystal) Color.Transparent else defaultInputColor,
                     ) {
                         FilesPicker(
                             conversation = conversation,
@@ -788,18 +933,38 @@ fun ChatInput(
                             assistant = assistant,
                             mcpManager = mcpManager,
                             onCompressContext = onCompressContext,
+                            onOmitToolInteractions = onOmitToolInteractions,
+                            generating = loading,
                             onUpdateAssistant = onUpdateAssistant,
                             showInjectionSheet = showInjectionSheet,
                             onShowInjectionSheetChange = { showInjectionSheet = it },
                             showCompressDialog = showCompressDialog,
                             onShowCompressDialogChange = { showCompressDialog = it },
+                            showOmitDialog = showOmitDialog,
+                            onShowOmitDialogChange = { showOmitDialog = it },
                             onDismiss = { dismissExpand() },
                             onTakePic = onLaunchCamera,
                             onPickImage = { imagePickerLauncher.launch("image/*") },
-                            onPickSticker = {
-                                dismissExpand()
-                                showStickerPicker = true
+                            voiceCallEnabled = !asrState.isRecording,
+                            onVoiceCall = onVoiceCall?.let { call ->
+                                {
+                                    if (!asr.state.value.isRecording) {
+                                        dismissExpand()
+                                        call()
+                                    }
+                                }
                             },
+                            enableSearch = enableSearch,
+                            searchModel = settings.getCurrentChatModel(),
+                            onToggleSearch = { enabled ->
+                                onToggleSearch(enabled)
+                                toaster.show(
+                                    message = if (enabled) enableSearchMsg else disableSearchMsg,
+                                    duration = 1.seconds,
+                                    type = if (enabled) ToastType.Success else ToastType.Normal,
+                                )
+                            },
+                            onUpdateSearchService = onUpdateSearchService,
                             onPickVideo = { videoPickerLauncher.launch("video/*") },
                             onPickAudio = { audioPickerLauncher.launch("audio/*") },
                             onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },
@@ -812,7 +977,6 @@ fun ChatInput(
 
     if (showStickerPicker) {
         StickerPicker(
-            settings = settings,
             onSelect = { sticker ->
                 if (loading) {
                     toaster.show("请先等待当前回复结束", type = ToastType.Normal)
@@ -849,8 +1013,19 @@ private fun ActionIconButton(
 @Composable
 private fun TextInputRow(
     state: ChatInputState,
+    customBackgroundColor: Color?,
+    hasBackgroundImage: Boolean,
+    onFocusChanged: (Boolean) -> Unit,
     onSendMessage: () -> Unit,
 ) {
+    val crystal = LocalChatCrystalGlass.current
+    val fieldColor = when {
+        crystal -> Color.Transparent
+        customBackgroundColor != null -> customBackgroundColor.copy(alpha = customBackgroundColor.alpha * 0.18f)
+        else -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = if (hasBackgroundImage) 0.20f else 0.18f)
+    }
+    val fieldShape = MaterialTheme.shapes.largeIncreased
+    val fieldBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
     val displaySettings = LocalDisplaySettings.current
     val filesManager: FilesManager = koinInject()
     val assistant = LocalCurrentAssistant.current
@@ -925,16 +1100,19 @@ private fun TextInputRow(
         }
         TextField(
             state = state.textContent,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = MaterialTheme.typography.bodyLarge.fontSize * displaySettings.fontSizeRatio,
+                lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * displaySettings.fontSizeRatio,
+            ),
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (crystal) Modifier else Modifier.border(0.5.dp, fieldBorder, fieldShape))
                 .contentReceiver(receiveContentListener)
                 .onFocusChanged {
                     isFocused = it.isFocused
+                    onFocusChanged(it.isFocused)
                 },
-            shape = MaterialTheme.shapes.largeIncreased,
-            placeholder = {
-                Text(stringResource(R.string.chat_input_placeholder))
-            },
+            shape = fieldShape,
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
             keyboardOptions = KeyboardOptions(
                 imeAction = if (displaySettings.sendOnEnter) ImeAction.Send else ImeAction.Default
@@ -947,8 +1125,8 @@ private fun TextInputRow(
             colors = TextFieldDefaults.colors().copy(
                 unfocusedIndicatorColor = Color.Transparent,
                 focusedIndicatorColor = Color.Transparent,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
+                focusedContainerColor = fieldColor,
+                unfocusedContainerColor = fieldColor,
             ),
             trailingIcon = {
                 if (isFocused) {
@@ -1027,6 +1205,13 @@ private fun QuickMessageButton(
 private fun FullScreenEditor(
     state: ChatInputState, onDone: () -> Unit
 ) {
+    val blurEnabled = rememberChatWindowBlurEnabled()
+    val crystal = LocalChatCrystalGlass.current
+    val crystalLight = chatCrystalGlassLight(withSheen = true, delicate = true)
+    val editorShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+    val colors = MaterialTheme.colorScheme
+    val shadowTint = lerp(colors.onSurface, colors.primary, 0.22f)
+    val displaySettings = LocalDisplaySettings.current
     BasicAlertDialog(
         onDismissRequest = {
             onDone()
@@ -1035,6 +1220,7 @@ private fun FullScreenEditor(
             usePlatformDefaultWidth = false, decorFitsSystemWindows = false
         ),
     ) {
+        if (blurEnabled) EnableChatWindowBlur()
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1044,11 +1230,15 @@ private fun FullScreenEditor(
         ) {
             Surface(
                 modifier = Modifier
-                    .widthIn(max = 800.dp),
-                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                    .widthIn(max = 800.dp)
+                    .then(if (crystal) Modifier.chatDelicateGlassRim(editorShape, shadowTint) else Modifier),
+                shape = editorShape,
+                color = if (crystal) Color.White.copy(alpha = FROSTED_LIGHT_MODAL_ALPHA)
+                    else colors.surface.copy(alpha = if (blurEnabled) 0.76f else 1f),
             ) {
                 Column(
                     modifier = Modifier
+                        .then(crystalLight)
                         .padding(8.dp)
                         .fillMaxSize(),
                     horizontalAlignment = Alignment.End,
@@ -1064,13 +1254,14 @@ private fun FullScreenEditor(
                     }
                     TextField(
                         state = state.textContent,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = MaterialTheme.typography.bodyLarge.fontSize * displaySettings.fontSizeRatio,
+                            lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * displaySettings.fontSizeRatio,
+                        ),
                         modifier = Modifier
                             .padding(bottom = 2.dp)
                             .fillMaxSize(),
                         shape = RoundedCornerShape(32.dp),
-                        placeholder = {
-                            Text(stringResource(R.string.chat_input_placeholder))
-                        },
                         colors = TextFieldDefaults.colors().copy(
                             unfocusedIndicatorColor = Color.Transparent,
                             focusedIndicatorColor = Color.Transparent,

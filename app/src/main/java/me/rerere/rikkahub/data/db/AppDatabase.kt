@@ -20,6 +20,7 @@ import me.rerere.rikkahub.data.db.dao.ManagedFileDAO
 import me.rerere.rikkahub.data.db.dao.MemoryBankDAO
 import me.rerere.rikkahub.data.db.dao.MemoryDAO
 import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
+import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
 import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.db.entity.FavoriteEntity
@@ -29,16 +30,20 @@ import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.db.entity.MemoryBankEntity
 import me.rerere.rikkahub.data.db.entity.MemoryEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
+import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
 import me.rerere.rikkahub.data.db.entity.SshHostEntity
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.db.dao.SshHostDao
 import me.rerere.rikkahub.data.memory.v1.db.MemoryCardEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryConsolidationRunEntity
+import me.rerere.rikkahub.data.memory.v1.db.MemoryConsolidationRunDao
 import me.rerere.rikkahub.data.memory.v1.db.MemoryDailyNoteEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryEmbeddingEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryRevisionEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemorySourceEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryV1Dao
+import me.rerere.rikkahub.data.memory.v1.db.MemoryUserProfileEntity
+import me.rerere.rikkahub.data.memory.v1.db.MemoryUserProfileDao
 import me.rerere.rikkahub.data.security.SecurityAuditDao
 import me.rerere.rikkahub.data.security.SecurityAuditEntity
 import me.rerere.rikkahub.workflow.db.WorkflowDao
@@ -81,6 +86,12 @@ import me.rerere.rikkahub.data.ai.desire.db.AutonomousWakePlanEntity
 import me.rerere.rikkahub.data.ai.desire.db.AutonomousShareEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryExperienceCoordinateEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryEProposalEntity
+import me.rerere.rikkahub.data.memory.v1.db.MemoryImageAssetEntity
+import me.rerere.rikkahub.data.memory.v1.db.MemoryImageEmbeddingEntity
+import me.rerere.rikkahub.data.memory.v1.db.MemoryImageMemoryLinkEntity
+import me.rerere.rikkahub.data.memory.v1.db.MemoryImageSourceEntity
+import me.rerere.rikkahub.data.memory.v1.db.JournalDocumentEntity
+import me.rerere.rikkahub.data.memory.v1.db.MemoryImageDao
 import me.rerere.rikkahub.data.music.MusicDailyDiscoveryEntity
 import me.rerere.rikkahub.data.music.MusicDao
 import me.rerere.rikkahub.data.music.MusicEventEntity
@@ -92,6 +103,11 @@ import me.rerere.rikkahub.data.db.migrations.Migration_39_40
 import me.rerere.rikkahub.data.db.migrations.Migration_40_41
 import me.rerere.rikkahub.data.db.migrations.Migration_41_42
 import me.rerere.rikkahub.utils.JsonInstant
+import me.rerere.rikkahub.data.insight.InsightDao
+import me.rerere.rikkahub.data.insight.InsightItemEntity
+import me.rerere.rikkahub.data.insight.InsightConfigEntity
+import me.rerere.rikkahub.data.insight.InsightFeedbackEntity
+import me.rerere.rikkahub.data.insight.InsightDedupeEntity
 
 @Database(
     entities = [
@@ -99,6 +115,7 @@ import me.rerere.rikkahub.utils.JsonInstant
         MemoryEntity::class,
         GenMediaEntity::class,
         MessageNodeEntity::class,
+        UsageRecordEntity::class,
         ManagedFileEntity::class,
         FavoriteEntity::class,
         MemoryBankEntity::class,
@@ -141,8 +158,18 @@ import me.rerere.rikkahub.utils.JsonInstant
         MusicDailyDiscoveryEntity::class,
         MusicFeedbackEntity::class,
         MusicSummaryEntity::class,
+        MemoryImageAssetEntity::class,
+        MemoryImageSourceEntity::class,
+        MemoryImageEmbeddingEntity::class,
+        MemoryImageMemoryLinkEntity::class,
+        JournalDocumentEntity::class,
+        MemoryUserProfileEntity::class,
+        InsightItemEntity::class,
+        InsightConfigEntity::class,
+        InsightFeedbackEntity::class,
+        InsightDedupeEntity::class,
     ],
-    version = 46,
+    version = 64,
     autoMigrations = [
         AutoMigration(from = 44, to = 45),
         AutoMigration(from = 1, to = 2),
@@ -174,6 +201,8 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun messageNodeDao(): MessageNodeDAO
 
+    abstract fun usageRecordDao(): UsageRecordDAO
+
     abstract fun managedFileDao(): ManagedFileDAO
 
     abstract fun favoriteDao(): FavoriteDAO
@@ -195,12 +224,17 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun securityAuditDao(): SecurityAuditDao
 
     abstract fun memoryV1Dao(): MemoryV1Dao
+    abstract fun memoryConsolidationRunDao(): MemoryConsolidationRunDao
+    abstract fun memoryUserProfileDao(): MemoryUserProfileDao
+
+    abstract fun memoryImageDao(): MemoryImageDao
 
     abstract fun desireDao(): DesireDao
 
     abstract fun affectiveDao(): AffectiveDao
 
     abstract fun musicDao(): MusicDao
+    abstract fun insightDao(): InsightDao
 }
 
 object TokenUsageConverter {

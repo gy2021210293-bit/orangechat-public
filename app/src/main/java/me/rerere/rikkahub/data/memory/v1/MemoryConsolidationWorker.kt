@@ -64,7 +64,7 @@ class MemoryConsolidationWorker(
                     )
                     if (result is ConsolidationServiceResult.Failed) {
                         Log.w(TAG, "Consolidation failed for assistant ${assistant.name}: ${result.message} (code=${result.errorCode})")
-                        hasFailed = true
+                        if (result.errorCode != "STEP_RETRY_EXHAUSTED") hasFailed = true
                     }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e

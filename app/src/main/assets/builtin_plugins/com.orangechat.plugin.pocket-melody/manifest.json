@@ -1,0 +1,50 @@
+{
+  "id": "com.qi.pocket-melody",
+  "name": "灵动乐坊",
+  "description": "零外部 API 费用的本地 ABC 记谱法演奏插件。内置实录古筝、琵琶与古典钢琴，以及竹笛、箫笛、编钟、八音盒合成音色，支持五线谱渲染与沉浸伴奏循环播放。",
+  "version": "2.1.0",
+  "author": "Qi",
+  "icon": "🎼",
+  "entry": "main.js",
+  "customPageWebView": {
+    "entry": "ui/index.html"
+  },
+  "tools": [
+    {
+      "name": "generate_melody",
+      "description": "根据用户需求创作 ABC 记谱法（ABC Notation）乐谱并保存在本地乐坊中供即时与系统后台常驻演奏。特别擅长国风民乐（五声宫商角徵羽调式）、治愈轻音乐、古典小品或流行旋律。",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "required": true,
+          "description": "乐曲标题，如《姑苏春晓》《月下竹影》《夜泊枫桥》"
+        },
+        {
+          "name": "abc_code",
+          "type": "string",
+          "required": true,
+          "description": "标准的 ABC 记谱法代码文本（必须包含 X:, T:, M:, L:, Q:, K: 表头和完整的乐谱小节代码）"
+        },
+        {
+          "name": "instrument",
+          "type": "string",
+          "required": false,
+          "description": "推荐演奏乐器：guzheng（古筝）、pipa（琵琶）、dizi（竹笛）、dongxiao（箫笛，兼容旧 flute）、piano（古典钢琴实录，兼容旧电子琴标识）、bianzhong（编钟/云磬）、music_box（八音盒）"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "乐曲的创作意境、曲风特色或给听众的寄语"
+        },
+        {
+          "name": "bpm",
+          "type": "integer",
+          "required": false,
+          "description": "建议每分钟节拍数（BPM），如 72、88、108"
+        }
+      ]
+    }
+  ]
+}

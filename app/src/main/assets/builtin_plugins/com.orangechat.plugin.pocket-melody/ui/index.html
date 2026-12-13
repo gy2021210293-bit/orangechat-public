@@ -1,0 +1,2237 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>灵动乐坊</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #44394d;
+      --muted: #84778b;
+      --line: rgba(126, 100, 145, .18);
+      --accent: #937bb1;
+      --pink: #d99ebc;
+      --gold: #ad8750;
+      --selected: rgba(205, 185, 255, .22);
+      --header-bg: rgba(251, 247, 242, .88);
+      --nav-bg: rgba(255, 252, 248, .92);
+      --card-bg: linear-gradient(145deg, rgba(255,255,255,.90), rgba(255,255,255,.68));
+      --card-shadow: 0 14px 38px rgba(92, 69, 104, .08);
+      --item-bg: rgba(255, 255, 255, .68);
+      --input-bg: rgba(246, 240, 248, .88);
+      --slider-track: #c7b4d4;
+      --slider-thumb: #80639e;
+      --slider-ring: #fff;
+      --status-ink: #77618f;
+      --status-bg: rgba(239, 229, 247, .78);
+      --status-line: rgba(147, 123, 177, .25);
+      --danger: #a75163;
+      --danger-bg: rgba(198, 89, 113, .10);
+      --success: #3c825a;
+      --success-bg: rgba(60, 130, 90, .10);
+      --page-bg: radial-gradient(ellipse at 12% 5%, #fff2df 0%, transparent 44%),
+                 radial-gradient(ellipse at 90% 62%, #f2e8f8 0%, transparent 48%),
+                 #fbf7f2;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html { min-height: 100%; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      font: 14px/1.6 system-ui, -apple-system, "Noto Sans SC", sans-serif;
+      background: var(--page-bg);
+      background-attachment: fixed;
+      overflow-x: hidden;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; border: none; background: transparent; }
+    .app {
+      position: relative;
+      width: min(100%, 430px);
+      min-height: 100vh;
+      margin: auto;
+      padding: env(safe-area-inset-top) 18px calc(40px + env(safe-area-inset-bottom));
+    }
+    .top {
+      position: sticky;
+      top: env(safe-area-inset-top);
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 0 -18px 12px;
+      padding: 6px 18px 10px;
+      border-bottom: 1px solid var(--line);
+      background: var(--header-bg);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+    }
+    .brand { min-width: 0; }
+    .eyebrow {
+      margin: 0 0 2px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .18em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+    .title-row {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      flex-wrap: nowrap;
+    }
+    .title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 650;
+      letter-spacing: .02em;
+      white-space: nowrap;
+    }
+    .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .badge-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 12px;
+      border-radius: 99px;
+      border: 1px solid var(--status-line);
+      background: var(--status-bg);
+      color: var(--status-ink);
+      font-size: 12px;
+      font-weight: 600;
+      transition: all .2s;
+      white-space: nowrap;
+    }
+    .badge-btn:active { transform: scale(0.96); }
+
+    /* 下拉刷新指示条 */
+    .pull-refresh-indicator {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 0;
+      overflow: hidden;
+      font-size: 11px;
+      color: var(--muted);
+      transition: height .2s ease, opacity .2s ease;
+      opacity: 0;
+    }
+    .pull-refresh-indicator.pulling {
+      height: 28px;
+      opacity: 1;
+      margin-bottom: 6px;
+    }
+    .pull-refresh-indicator.refreshing .pull-spinner {
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { 100% { transform: rotate(360deg); } }
+
+    /* 后台常驻通知条 */
+    .bg-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      padding: 8px 14px;
+      border-radius: 14px;
+      background: var(--success-bg);
+      border: 1px solid rgba(60, 130, 90, .2);
+      color: var(--success);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .bg-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .bg-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--success);
+      box-shadow: 0 0 8px var(--success);
+      animation: pulse 1.8s infinite;
+    }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .bg-stop-btn {
+      padding: 3px 8px;
+      border-radius: 8px;
+      background: rgba(60, 130, 90, .15);
+      color: var(--success);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    /* 乐器筛选胶囊 */
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 14px 0 10px;
+    }
+    .section-title {
+      position: relative;
+      padding-left: 10px;
+      font-size: 14px;
+      font-weight: 650;
+      color: var(--ink);
+    }
+    .section-title::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 3px;
+      height: 12px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+    .instrument-tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+      scrollbar-width: none;
+    }
+    .instrument-tabs::-webkit-scrollbar { display: none; }
+    .inst-tab {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 7px 13px;
+      border-radius: 99px;
+      border: 1px solid var(--line);
+      background: var(--item-bg);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+      transition: all .2s;
+    }
+    .inst-tab.active {
+      border-color: var(--accent);
+      background: var(--selected);
+      color: var(--ink);
+      font-weight: 650;
+    }
+
+    /* 主卡片：乐曲详情与五线谱 */
+    .card {
+      margin-bottom: 14px;
+      padding: 16px;
+      border-radius: 22px;
+      background: var(--card-bg);
+      border: 1px solid var(--line);
+      box-shadow: var(--card-shadow);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    .tune-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .tune-title {
+      margin: 0 0 4px;
+      font-size: 17px;
+      font-weight: 650;
+      color: var(--ink);
+    }
+    .tune-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .meta-tag {
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(147, 123, 177, .12);
+      color: var(--accent);
+      font-weight: 500;
+    }
+    .tune-desc {
+      margin: 8px 0 0;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--muted);
+      font-style: italic;
+    }
+
+    /* 五线谱画布容器 */
+    .sheet-wrap {
+      margin-top: 12px;
+      padding: 10px 4px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, .72);
+      border: 1px solid rgba(126, 100, 145, .12);
+      overflow-x: auto;
+      min-height: 110px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .sheet-canvas {
+      width: 100%;
+    }
+    .sheet-canvas svg {
+      max-width: 100%;
+      height: auto;
+      display: block;
+      margin: 0 auto;
+    }
+
+    /* 播放控制条 */
+    .player-controls {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+    }
+    .progress-bar-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .progress-track {
+      position: relative;
+      flex: 1;
+      height: 6px;
+      border-radius: 99px;
+      background: var(--slider-track);
+      cursor: pointer;
+    }
+    .progress-fill {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 0%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, var(--accent), var(--pink));
+      transition: width .08s linear;
+    }
+    .time-lbl {
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      width: 32px;
+      text-align: right;
+    }
+    .ctrl-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .play-btn-circle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #dfc7ff, #ffd7dd);
+      color: #241d3a;
+      box-shadow: 0 4px 14px rgba(147, 123, 177, .3);
+      transition: all .2s;
+    }
+    .play-btn-circle:active { transform: scale(0.93); }
+    .play-btn-circle svg { width: 22px; height: 22px; }
+
+    .secondary-ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--item-bg);
+      color: var(--ink);
+      transition: all .2s;
+    }
+    .icon-btn:active { transform: scale(0.94); }
+
+    /* 后台常驻专用按钮 */
+    .bg-play-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 14px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: var(--item-bg);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 650;
+      transition: all .2s;
+    }
+    .bg-play-btn:active { transform: scale(0.96); }
+
+    /* 速度调节滑块 */
+    .speed-slider-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 10px;
+      padding: 6px 10px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, .5);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .speed-slider {
+      flex: 1;
+      accent-color: var(--slider-thumb);
+      height: 4px;
+    }
+    .speed-val {
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      color: var(--ink);
+      width: 58px;
+      text-align: right;
+    }
+
+    /* 曲库列表 */
+    .library-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .tune-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: var(--item-bg);
+      border: 1px solid var(--line);
+      transition: all .2s;
+    }
+    .tune-item.active {
+      border-color: var(--accent);
+      background: var(--selected);
+    }
+    .tune-item-left {
+      min-width: 0;
+      flex: 1;
+    }
+    .tune-item-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+      margin-bottom: 2px;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .tune-item-meta {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .tune-item-ops {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .small-icon-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, .7);
+      border: 1px solid var(--line);
+      color: var(--ink);
+      font-size: 12px;
+    }
+    .small-icon-btn:active { transform: scale(0.92); }
+    .small-icon-btn:disabled { opacity: .5; }
+    .btn-export-tune { width: auto; gap: 3px; padding: 0 7px; font-size: 11px; }
+
+    /* 弹窗通用样式 */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      background: rgba(40, 30, 50, .45);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .25s ease;
+    }
+    .modal-overlay.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .modal-sheet {
+      width: min(100%, 430px);
+      max-height: 85%;
+      border-radius: 26px 26px 0 0;
+      background: #fdfaf6;
+      border: 1px solid var(--line);
+      box-shadow: 0 -10px 40px rgba(0,0,0,.15);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transform: translateY(100%);
+      transition: transform .3s cubic-bezier(.16, 1, .3, 1);
+    }
+    .modal-overlay.open .modal-sheet {
+      transform: translateY(0);
+    }
+    .modal-header {
+      padding: 16px 18px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--line);
+    }
+    .modal-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 650;
+    }
+    .modal-body {
+      padding: 16px 18px 24px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .form-row {
+      margin-bottom: 12px;
+    }
+    .form-label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .form-input, .form-textarea {
+      width: 100%;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--input-bg);
+      padding: 10px 12px;
+      color: var(--ink);
+      font-size: 13px;
+      outline: none;
+      transition: border-color .2s;
+    }
+    .form-input:focus, .form-textarea:focus {
+      border-color: var(--accent);
+    }
+    .form-textarea {
+      font-family: monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      resize: vertical;
+    }
+    .submit-btn {
+      width: 100%;
+      height: 44px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #dfc7ff, #ffd7dd);
+      color: #241d3a;
+      font-weight: 650;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      box-shadow: 0 4px 14px rgba(147, 123, 177, .25);
+      margin-top: 8px;
+    }
+    .submit-btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    /* 吐司提示 */
+    .toast {
+      position: fixed;
+      bottom: calc(24px + env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: rgba(68, 57, 77, .92);
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: all .25s ease;
+      z-index: 100;
+      box-shadow: 0 6px 20px rgba(0,0,0,.2);
+      white-space: nowrap;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+  <script src="js/abcjs-basic-min.js"></script>
+  <script src="js/instrument-samples.js"></script>
+</head>
+<body>
+  <div class="app">
+    <!-- 顶部横条 -->
+    <header class="top">
+      <div class="brand">
+        <p class="eyebrow">Oriental Pocket Melody</p>
+        <div class="title-row">
+          <h1 class="title">灵动乐坊</h1>
+          <span class="subtitle">零成本记谱</span>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button class="badge-btn" id="btn-open-ai" title="让 AI 灵感谱曲">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+          AI 谱曲
+        </button>
+      </div>
+    </header>
+
+    <!-- 下拉刷新指示条（下拉即可刷新同步乐谱） -->
+    <div class="pull-refresh-indicator" id="pull-indicator">
+      <svg class="pull-spinner" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21h5v-5"/></svg>
+      <span id="pull-text">下拉即可刷新乐库</span>
+    </div>
+
+    <!-- 沉浸循环伴奏指示条 -->
+    <div class="bg-bar" id="bg-bar" style="display: none;">
+      <div class="bg-bar-left">
+        <div class="bg-dot"></div>
+        <span id="bg-bar-text">正在沉浸连播: 《茉莉花》</span>
+      </div>
+      <button class="bg-stop-btn" id="btn-stop-bg">停止连播</button>
+    </div>
+
+    <!-- 乐器切换胶囊 -->
+    <div class="section-head">
+      <span class="section-title">演奏乐器</span>
+    </div>
+    <div class="instrument-tabs" id="inst-tabs">
+      <button class="inst-tab active" data-inst="guzheng">🪕 古筝</button>
+      <button class="inst-tab" data-inst="pipa">🪕 琵琶</button>
+      <button class="inst-tab" data-inst="dizi">🎋 竹笛</button>
+      <button class="inst-tab" data-inst="dongxiao">🎍 箫笛</button>
+      <button class="inst-tab" data-inst="piano">🎹 古典钢琴</button>
+      <button class="inst-tab" data-inst="bianzhong">🔔 编钟/云磬</button>
+      <button class="inst-tab" data-inst="music_box">🎶 八音盒</button>
+    </div>
+
+    <!-- 主展示卡片：当前乐谱与五线谱 -->
+    <div class="card" id="main-card">
+      <div class="tune-header">
+        <div>
+          <h2 class="tune-title" id="cur-title">茉莉花</h2>
+          <div class="tune-meta-row">
+            <span class="meta-tag" id="cur-meter">2/4 拍</span>
+            <span class="meta-tag" id="cur-key">G 调</span>
+            <span class="meta-tag" id="cur-inst-tag">古筝</span>
+          </div>
+          <p class="tune-desc" id="cur-desc">江南民歌经典，旋律宛转悠扬，清丽动人。</p>
+        </div>
+      </div>
+
+      <!-- 矢量五线谱画布 -->
+      <div class="sheet-wrap">
+        <div class="sheet-canvas" id="sheet-canvas"></div>
+      </div>
+
+      <!-- 播放控制区 -->
+      <div class="player-controls">
+        <div class="progress-bar-wrap">
+          <div class="progress-track" id="progress-track">
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+          <span class="time-lbl" id="time-lbl">0:00</span>
+        </div>
+
+        <div class="ctrl-row">
+          <button class="play-btn-circle" id="btn-play-pause" title="播放/暂停">
+            <svg id="play-icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <svg id="pause-icon" viewBox="0 0 24 24" fill="currentColor" style="display:none;"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+          </button>
+
+          <button class="bg-play-btn" id="btn-bg-play" title="开启沉浸循环连播">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            沉浸伴奏连播
+          </button>
+
+          <div class="secondary-ctrl-group">
+            <button class="icon-btn" id="btn-view-code" title="查看 ABC 源代码">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            </button>
+            <button class="icon-btn" id="btn-loop" title="循环播放">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 调速滑块 -->
+        <div class="speed-slider-row">
+          <span>节拍速度</span>
+          <input type="range" class="speed-slider" id="bpm-slider" min="40" max="200" value="76">
+          <span class="speed-val" id="bpm-val">76 BPM</span>
+        </div>
+        <div class="speed-slider-row">
+          <span>伴奏音量</span>
+          <input type="range" class="speed-slider" id="background-volume" min="0" max="100" value="25">
+          <span class="speed-val" id="background-volume-value">25%</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 曲库列表 -->
+    <div class="section-head">
+      <span class="section-title">乐谱典藏</span>
+      <button class="badge-btn" id="btn-open-custom">＋ 自定义记谱</button>
+    </div>
+    <div class="library-list" id="library-list"></div>
+    <details class="tune-desc" style="margin-top:18px;font-style:normal;overflow-wrap:anywhere">
+      <summary>音色来源与许可</summary>
+      <p>古典钢琴：Salamander Grand Piano v3，Alexander Holm，CC BY 3.0。
+        琵琶：PipaSet，Yuancheng Wang、Yuyang Jing、Wei Wei、Dorian Cazau、Olivier Adam、Qiao Wang，CC BY 4.0。
+        录音经单音截取、单声道转换、重采样和淡出处理，演奏时移调与混音。原作者不为本插件背书。</p>
+      <p><a href="https://github.com/sfzinstruments/SalamanderGrandPiano">钢琴来源</a> ·
+        <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> ·
+        <a href="https://zenodo.org/records/6760047">琵琶来源</a> ·
+        <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></p>
+    </details>
+  </div>
+
+  <!-- 弹窗：AI 谱曲 (Bridge.callAI) -->
+  <div class="modal-overlay" id="ai-modal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 class="modal-title">AI 灵感谱曲</h3>
+        <button class="icon-btn" id="btn-close-ai" style="width:30px;height:30px;">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label class="form-label">意境或主题</label>
+          <input type="text" class="form-input" id="ai-prompt-input" placeholder="例如：春江花月夜风格的悠扬箫声、欢快清脆的小调..." value="来一首江南水乡温润柔美的五声竹笛曲">
+        </div>
+        <div class="form-row">
+          <label class="form-label">推荐乐器</label>
+          <select class="form-input" id="ai-inst-select">
+            <option value="guzheng" selected>古筝（清丽流转 · 泡桐共鸣）</option>
+            <option value="pipa">琵琶（清脆明亮 · 颗粒弹挑）</option>
+            <option value="dizi">竹笛（膜鸣清朗 · 欢快明丽）</option>
+            <option value="dongxiao">箫笛（柔和管乐）</option>
+            <option value="piano">古典钢琴（三角钢琴实录）</option>
+            <option value="bianzhong">编钟 / 云磬（宏远古雅 · 青铜余韵）</option>
+            <option value="music_box">八音盒（纯净梦幻 · 童话安神）</option>
+          </select>
+        </div>
+        <button class="submit-btn" id="btn-submit-ai">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+          开始即兴谱曲
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：ABC 乐谱源代码 / 自定义导入 -->
+  <div class="modal-overlay" id="code-modal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 class="modal-title" id="code-modal-title">ABC 记谱代码</h3>
+        <button class="icon-btn" id="btn-close-code" style="width:30px;height:30px;">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label class="form-label">曲名</label>
+          <input type="text" class="form-input" id="custom-title-input" placeholder="乐曲名称">
+        </div>
+        <div class="form-row">
+          <label class="form-label">ABC 代码内容</label>
+          <textarea class="form-textarea" id="custom-code-area" rows="8" placeholder="X:1&#10;T:曲名&#10;M:4/4&#10;L:1/4&#10;K:C&#10;C D E F|..."></textarea>
+        </div>
+        <button class="submit-btn" id="btn-save-custom">保存并载入乐谱</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+  (function(){
+    'use strict';
+
+    // ═══════════════════════════════════════════════════════════════
+    // 初始典藏乐谱预设（八大独立乐器物理声学演示曲目）
+    // ═══════════════════════════════════════════════════════════════
+    var PRESET_TUNES = [
+      {
+        id: 'preset_jasmine',
+        title: '茉莉花',
+        instrument: 'guzheng',
+        bpm: 76,
+        description: '江南民歌经典，五声音阶宛转悠扬，古筝泡桐共鸣清丽流转。',
+        abc_code: 'X:1\nT:茉莉花\nM:2/4\nL:1/8\nQ:1/4=76\nK:G\nE E G A | B d B A | G G A B | A G E2 |\nE E G A | B d B A | G G A B | A G E2 |\nB B B A | G E D2 | E E G A | B d B A |\nG2 A2 | G4 |]'
+      },
+      {
+        id: 'preset_white_snow',
+        title: '阳春白雪',
+        instrument: 'pipa',
+        bpm: 104,
+        description: '琵琶文武兼备经典名曲，旋律清脆明亮，颗粒弹挑跳跃生动。',
+        abc_code: 'X:6\nT:阳春白雪\nM:2/4\nL:1/16\nQ:1/4=104\nK:D\na2fe d2B2 | A2BA F4 | d2ef a2fe | d2B2 A4 |\na2a2 f2a2 | e2e2 d4 | d2ef a2fe | d2d2 d4 |]'
+      },
+      {
+        id: 'preset_spring_dawn',
+        title: '姑苏春晓',
+        instrument: 'dizi',
+        bpm: 92,
+        description: '竹笛膜鸣清朗灵动，晨晓微风吹拂太湖，啼鸟弄晴，水波微澜。',
+        abc_code: 'X:2\nT:姑苏春晓\nM:2/4\nL:1/16\nQ:1/4=92\nK:D\nd2ef d2B2 | A2BA F4 | d2ef a2fe | d2ef e4 |\na2fe d2BA | B2dB A4 | F2ED E2FA | d2d2 d4 |]'
+      },
+      {
+        id: 'preset_autumn_moon',
+        title: '平沙落雁',
+        instrument: 'dongxiao',
+        bpm: 54,
+        description: '柔和箫笛音色，幽咽低回，如泣如诉。',
+        abc_code: 'X:7\nT:平沙落雁\nM:4/4\nL:1/4\nQ:1/4=54\nK:D\nD2 F A | B2 A2 | F2 E D | E4 |\nA2 B d | B2 A2 | F A B A | D4 |]'
+      },
+      {
+        id: 'preset_green_sleeves',
+        title: '绿袖子',
+        instrument: 'flute',
+        bpm: 72,
+        description: '柔和箫笛音色，温润如歌，柔和舒展。',
+        abc_code: 'X:5\nT:绿袖子\nM:3/4\nL:1/8\nQ:1/4=72\nK:Em\nE2 | G3 A B2 | c3 B A2 | F3 D E2 | F4 D2 |\nG3 A B2 | c3 B A2 | B3 ^c ^d2 | e4 e2 |\ng3 f e2 | d3 B G2 | F3 D E2 | F4 D2 |\nG3 A B2 | c3 B A2 | B3 ^c ^d2 | e4 |]'
+      },
+      {
+        id: 'preset_elise',
+        title: '致爱丽丝',
+        instrument: 'piano',
+        bpm: 78,
+        description: '贝多芬浪漫钢琴小品，三角钢琴实录采样，保留击槌、琴弦与音板的自然共鸣。',
+        abc_code: 'X:8\nT:致爱丽丝\nM:3/8\nL:1/16\nQ:1/8=126\nK:Am\ne ^d | e ^d e B =d c | A4 z c | E A B4 | z E ^G B | c4 z e |\ne ^d e B =d c | A4 z c | E A B4 | z E c B | A4 |]'
+      },
+      {
+        id: 'preset_maple_bridge',
+        title: '枫桥夜泊',
+        instrument: 'bianzhong',
+        bpm: 60,
+        description: '月落乌啼霜满天，姑苏城外寒山寺，夜半钟声到客船。',
+        abc_code: 'X:3\nT:枫桥夜泊\nM:3/4\nL:1/4\nQ:1/4=60\nK:C\nC2 E | G2 A | c2 d | c3 |\nA2 G | E2 D | C2 D | E3 |\nG2 A | c2 e | d2 c | A3 |\nG2 E | D2 C | D2 E | C3 |]'
+      },
+      {
+        id: 'preset_little_star',
+        title: '晚安星辰',
+        instrument: 'music_box',
+        bpm: 68,
+        description: '纯净梦幻的八音盒旋律，伴你安稳入眠。',
+        abc_code: 'X:4\nT:晚安星辰\nM:4/4\nL:1/4\nQ:1/4=68\nK:C\nC C G G | A A G2 | F F E E | D D C2 |\nG G F F | E E D2 | G G F F | E E D2 |\nC C G G | A A G2 | F F E E | D D C2 |]'
+      }
+    ];
+
+    var INSTRUMENT_NAMES = {
+      guzheng: '古筝',
+      pipa: '琵琶',
+      dizi: '竹笛',
+      dongxiao: '箫笛',
+      flute: '箫笛', // 兼容旧乐谱
+      piano: '古典钢琴',
+      bianzhong: '编钟/云磬',
+      music_box: '八音盒'
+    };
+
+    var LIBRARY_KEY = 'pocket_melody_library_v2';
+    var tunes = [];
+    var currentTune = null;
+    var currentInst = 'guzheng';
+    var isLooping = false;
+    var isPlaying = false;
+    var audioCtx = null;
+    var activeSource = null;
+    var currentAudioBuffer = null;
+    var playStartTime = 0;
+    var playPauseOffset = 0;
+    var animFrame = null;
+    var currentBpm = 76;
+    var isBgPlaying = false;
+    var isExportingTune = false;
+
+    function showToast(msg) {
+      var t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      setTimeout(function() { t.classList.remove('show'); }, 2200);
+    }
+
+    function parseBridge(raw) {
+      if (typeof raw !== 'string') return raw;
+      try { return JSON.parse(raw); } catch(e) { return raw; }
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // MIDI 字节流解析器（将 ABCJS 导出的标准二进制 MIDI 转换为 Note 列表）
+    // ═══════════════════════════════════════════════════════════════
+    function parseMidiEvents(bytes) {
+      var p = 0;
+      function readStr(len) {
+        var s = '';
+        for (var i = 0; i < len; i++) s += String.fromCharCode(bytes[p++]);
+        return s;
+      }
+      function readUint16() {
+        var v = (bytes[p] << 8) | bytes[p+1];
+        p += 2;
+        return v;
+      }
+      function readUint32() {
+        var v = ((bytes[p] << 24) | (bytes[p+1] << 16) | (bytes[p+2] << 8) | bytes[p+3]) >>> 0;
+        p += 4;
+        return v;
+      }
+      function readVarLen() {
+        var v = 0;
+        while (true) {
+          var b = bytes[p++];
+          v = (v << 7) | (b & 0x7f);
+          if (!(b & 0x80)) break;
+        }
+        return v;
+      }
+
+      var header = readStr(4);
+      if (header !== 'MThd') return { bpm: 80, notes: [] };
+      readUint32(); // headerLen
+      var format = readUint16();
+      var numTracks = readUint16();
+      var division = readUint16(); // ticks per quarter note
+      if (!division) division = 480;
+
+      var notes = [];
+      var tempo = 500000; // default 120 bpm
+
+      for (var t = 0; t < numTracks; t++) {
+        var trkHeader = readStr(4);
+        var trkLen = readUint32();
+        var trkEnd = p + trkLen;
+        var tick = 0;
+        var runningStatus = 0;
+        var activeNotes = {};
+
+        while (p < trkEnd) {
+          var delta = readVarLen();
+          tick += delta;
+          var status = bytes[p];
+          if (status & 0x80) {
+            runningStatus = status;
+            p++;
+          } else {
+            status = runningStatus;
+          }
+
+          var msgType = status & 0xf0;
+          if (status === 0xff) {
+            var metaType = bytes[p++];
+            var metaLen = readVarLen();
+            if (metaType === 0x51 && metaLen === 3) {
+              tempo = (bytes[p] << 16) | (bytes[p+1] << 8) | bytes[p+2];
+            }
+            p += metaLen;
+          } else if (msgType === 0x90) {
+            var note = bytes[p++];
+            var vel = bytes[p++];
+            if (vel > 0) {
+              activeNotes[note] = { tick: tick, vel: vel };
+            } else if (activeNotes[note]) {
+              notes.push({ note: note, startTick: activeNotes[note].tick, durationTicks: tick - activeNotes[note].tick, velocity: activeNotes[note].vel });
+              delete activeNotes[note];
+            }
+          } else if (msgType === 0x80) {
+            var noteOff = bytes[p++];
+            var velOff = bytes[p++];
+            if (activeNotes[noteOff]) {
+              notes.push({ note: noteOff, startTick: activeNotes[noteOff].tick, durationTicks: tick - activeNotes[noteOff].tick, velocity: activeNotes[noteOff].vel });
+              delete activeNotes[noteOff];
+            }
+          } else if (msgType === 0xc0 || msgType === 0xd0) {
+            p += 1;
+          } else {
+            p += 2;
+          }
+        }
+      }
+
+      var secPerTick = (tempo / 1000000) / division;
+      var result = notes.map(function(n) {
+        return {
+          note: n.note,
+          velocity: n.velocity,
+          time: n.startTick * secPerTick,
+          duration: Math.max(0.08, n.durationTicks * secPerTick)
+        };
+      }).sort(function(a, b) { return a.time - b.time; });
+
+      return { bpm: Math.round(60000000 / tempo), notes: result };
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // ═══════════════════════════════════════════════════════════════
+    // 纯本地 Web Audio 算法声音合成器（深度物理建模与谐波衰减）
+    // ═══════════════════════════════════════════════════════════════
+    function midiToFreq(m) {
+      return 440 * Math.pow(2, (m - 69) / 12);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 乐器物理声学建模合成器（数字波导与共鸣箱卷积建模）
+    // ═══════════════════════════════════════════════════════════════
+    function createBiquad(type, freq, Q, gainDb, fs) {
+      var w0 = 2 * Math.PI * freq / fs;
+      var alpha = Math.sin(w0) / (2 * Q);
+      var A = Math.pow(10, gainDb / 40);
+      var b0 = 0, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
+
+      if (type === 'peaking') {
+        b0 = 1 + alpha * A;
+        b1 = -2 * Math.cos(w0);
+        b2 = 1 - alpha * A;
+        a0 = 1 + alpha / A;
+        a1 = -2 * Math.cos(w0);
+        a2 = 1 - alpha / A;
+      }
+      return {
+        b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0,
+        x1: 0, x2: 0, y1: 0, y2: 0,
+        process: function(x) {
+          var y = this.b0 * x + this.b1 * this.x1 + this.b2 * this.x2 - this.a1 * this.y1 - this.a2 * this.y2;
+          this.x2 = this.x1; this.x1 = x;
+          this.y2 = this.y1; this.y1 = y;
+          return y;
+        }
+      };
+    }
+
+    // 1. 古筝：数字波导物理琴弦模型（Digital Waveguide）+ 泡桐音箱腔体双共鸣 + 触弦微降调与长音吟揉
+    function renderGuzhengNote(track, midiNote, startTime, duration, sampleRate) {
+      var f0 = midiToFreq(midiNote);
+      var period = sampleRate / f0;
+      var L = Math.floor(period);
+      var startIdx = Math.floor(startTime * sampleRate);
+      var totalSamples = Math.floor(sampleRate * Math.min(3.8, duration + 1.8));
+      var delayLength = Math.ceil(period / 0.997) + 2;
+      var buf = new Float32Array(delayLength);
+
+      // 假甲拨弦初始激振：低通塑形白噪脉冲（真实丝弦物理初位移）
+      var lp = 0;
+      for (var i = 0; i < delayLength; i++) {
+        var noise = (Math.random() * 2 - 1);
+        lp += 0.26 * (noise - lp);
+        var shape = Math.sin(Math.PI * i / L);
+        buf[i] = (lp * 0.65 + Math.sin(2 * Math.PI * i / L) * 0.35) * shape * 0.72;
+      }
+
+      // 泡桐木弧形音箱共鸣腔（270Hz 腔体深空灵 + 480Hz 木质板共鸣）
+      var body1 = createBiquad('peaking', 270, 2.5, 4.0, sampleRate);
+      var body2 = createBiquad('peaking', 480, 2.0, 3.0, sampleRate);
+
+      var ptr = 0, prev = 0, vibPhase = 0;
+
+      for (var n = 0; n < totalSamples; n++) {
+        if (startIdx + n >= track.length) break;
+        var t = n / sampleRate;
+
+        // 触弦初速度张力跌落（35ms 内释放 +1.2% 音高跌落）
+        var pitchBend = 1.0 + 0.012 * Math.exp(-t / 0.035);
+
+        // 左手吟揉音（发音 250ms 后缓起 4.2Hz，微调波导等效长度）
+        if (t > 0.25) {
+          vibPhase += 2 * Math.PI * 4.2 / sampleRate;
+          pitchBend += Math.sin(vibPhase) * 0.003 * Math.min(1.0, (t - 0.25) / 0.3);
+        }
+
+        var effPeriod = period / pitchBend;
+
+        // 读取写指针之前的分数延迟；缓冲覆盖揉音时的最长周期。
+        var readPos = (ptr - effPeriod + delayLength) % delayLength;
+        var p0 = Math.floor(readPos);
+        var p1 = (p0 + 1) % delayLength;
+        var frac = readPos - p0;
+        var current = (1 - frac) * buf[p0] + frac * buf[p1];
+
+        var stringOut = current;
+        var bodyOut = body2.process(body1.process(stringOut));
+        track[startIdx + n] += (stringOut * 0.50 + bodyOut * 0.50) * 0.44;
+
+        // 延音悠长沉稳（循环衰减因子 0.9958）
+        var filtered = 0.5 * (current + prev) * 0.9958;
+        prev = current;
+        buf[ptr] = filtered;
+        ptr = (ptr + 1) % delayLength;
+      }
+    }
+
+    // 真实单音 PCM 采样随插件离线内置，首次使用时解码并缓存。
+    var decodedInstrumentSamples = {};
+    function getInstrumentSamples(instrument) {
+      if (decodedInstrumentSamples[instrument]) return decodedInstrumentSamples[instrument];
+      var bank = MELODY_SAMPLE_BANKS[instrument];
+      if (!bank || !bank.samples.length) throw new Error('缺少乐器采样: ' + instrument);
+      var samples = bank.samples.map(function(entry) {
+        var binary = atob(entry.pcm);
+        var data = new Float32Array(binary.length / 2);
+        for (var i = 0; i < data.length; i++) {
+          var value = binary.charCodeAt(i * 2) | (binary.charCodeAt(i * 2 + 1) << 8);
+          data[i] = (value >= 32768 ? value - 65536 : value) / 32768;
+        }
+        return { note: entry.note, data: data };
+      });
+      return decodedInstrumentSamples[instrument] = { sampleRate: bank.sampleRate, samples: samples };
+    }
+
+    function renderSampledNote(track, midiNote, startTime, duration, sampleRate, instrument, velocity) {
+      var bank = getInstrumentSamples(instrument);
+      var nearest = bank.samples[0];
+      for (var j = 1; j < bank.samples.length; j++) {
+        if (Math.abs(bank.samples[j].note - midiNote) < Math.abs(nearest.note - midiNote)) nearest = bank.samples[j];
+      }
+      var step = bank.sampleRate / sampleRate * Math.pow(2, (midiNote - nearest.note) / 12);
+      var start = Math.floor(startTime * sampleRate);
+      var releaseTime = instrument === 'piano' ? 0.24 : 0.14;
+      var count = Math.min(track.length - start, Math.floor((duration + releaseTime) * sampleRate),
+                           Math.floor((nearest.data.length - 1) / step));
+      var gain = (instrument === 'piano' ? 0.85 : 0.65) * Math.sqrt((velocity || 85) / 100);
+      for (var n = 0; n < count; n++) {
+        var pos = n * step;
+        var index = Math.floor(pos);
+        var frac = pos - index;
+        var value = nearest.data[index] * (1 - frac) + nearest.data[index + 1] * frac;
+        var t = n / sampleRate;
+        var envelope = Math.min(1, n / (sampleRate * 0.001));
+        if (t > duration) envelope *= Math.exp(-(t - duration) / (releaseTime / 5));
+        envelope *= Math.min(1, (count - n - 1) / (sampleRate * 0.015));
+        track[start + n] += value * gain * envelope;
+      }
+    }
+
+    // 2. 琵琶：PipaSet 实录弹挑单音。
+    function renderPipaNote(track, midiNote, startTime, duration, sampleRate, velocity) {
+      renderSampledNote(track, midiNote, startTime, duration, sampleRate, 'pipa', velocity);
+    }
+
+    // 3. 竹笛：恢复原合成器音色。
+    function renderDiziNote(track, midiNote, startTime, duration, sampleRate) {
+      var freq = midiToFreq(midiNote);
+      var startIdx = Math.floor(startTime * sampleRate);
+      var noteDuration = duration + 0.10;
+      var numSamples = Math.floor(sampleRate * noteDuration);
+
+      var attack = Math.floor(sampleRate * 0.038);
+      var release = Math.floor(sampleRate * 0.075);
+
+      var p1 = 0, p2 = 0, p3 = 0, vibPhase = 0;
+      var lp = 0;
+
+      for (var i = 0; i < numSamples; i++) {
+        if (startIdx + i >= track.length) break;
+        var t = i / sampleRate;
+
+        // 笛韵延迟揉音（发音 120ms 后起颤，4.8Hz，轻巧灵动）
+        var vibDelay = Math.min(1.0, Math.max(0, (t - 0.12) / 0.18));
+        vibPhase += 2 * Math.PI * 4.8 / sampleRate;
+        var vib = Math.sin(vibPhase) * 2.2 * vibDelay;
+
+        var f = freq + vib;
+        p1 += 2 * Math.PI * f / sampleRate;
+        p2 += 2 * Math.PI * (f * 2) / sampleRate;
+        p3 += 2 * Math.PI * (f * 3) / sampleRate;
+
+        // 笛膜非线性振动：通过软饱和生成特征奇次谐波（清脆而不吵）
+        var rawCore = Math.sin(p1) + Math.sin(p2) * 0.20 + Math.sin(p3) * 0.12;
+        var membrane = Math.tanh(1.22 * rawCore);
+
+        // 平滑单极低通滤波（截止频率约 3.3kHz，消除耳刺的高频噪响）
+        lp += 0.34 * (membrane - lp);
+
+        // 柔和气音
+        var breath = (Math.random() * 2 - 1) * 0.014;
+
+        // 余弦呼吸包络
+        var env = 1.0;
+        if (i < attack) {
+          env = 0.5 * (1 - Math.cos(Math.PI * i / attack));
+        } else if (i > numSamples - release) {
+          env = 0.5 * (1 + Math.cos(Math.PI * (i - (numSamples - release)) / release));
+        }
+
+        track[startIdx + i] += (lp + breath) * env * 0.38;
+      }
+    }
+
+    // 4. 洞箫：竖吹U型吹口、无膜管鸣，纯真基频占绝大多数、深沉幽咽、天鹅绒般温润纯净
+    function renderDongxiaoNote(track, midiNote, startTime, duration, sampleRate) {
+      var freq = midiToFreq(midiNote);
+      var startIdx = Math.floor(startTime * sampleRate);
+      var noteDuration = duration + 0.16;
+      var numSamples = Math.floor(sampleRate * noteDuration);
+
+      var attack = Math.floor(sampleRate * 0.065);
+      var release = Math.floor(sampleRate * 0.110);
+
+      var p1 = 0, p2 = 0, p3 = 0, vibPhase = 0;
+      var lp = 0;
+
+      for (var i = 0; i < numSamples; i++) {
+        if (startIdx + i >= track.length) break;
+        var t = i / sampleRate;
+
+        // 洞箫深沉慢揉音（发音 180ms 后起颤，4.0Hz 深沉气韵）
+        var vibDelay = Math.min(1.0, Math.max(0, (t - 0.18) / 0.25));
+        vibPhase += 2 * Math.PI * 4.0 / sampleRate;
+        var vib = Math.sin(vibPhase) * 1.6 * vibDelay;
+
+        var f = freq + vib;
+        p1 += 2 * Math.PI * f / sampleRate;
+        p2 += 2 * Math.PI * (f * 2) / sampleRate;
+        p3 += 2 * Math.PI * (f * 3) / sampleRate;
+
+        // 洞箫声学特征：基频能量极高（78%），二泛音温厚（18%），三泛音微弱（4%），无高阶泛音
+        var s1 = Math.sin(p1) * 0.78;
+        var s2 = Math.sin(p2) * 0.18;
+        var s3 = Math.sin(p3) * 0.04;
+
+        // 极轻微的深沉粉红管腔气流
+        var breath = (Math.random() * 2 - 1) * 0.010;
+
+        // 低通平滑滤波（截止约 1.8kHz，完全滤去尖利感，呈现纯木管幽咽质感）
+        var tone = s1 + s2 + s3;
+        lp += 0.22 * (tone - lp);
+
+        var env = 1.0;
+        if (i < attack) {
+          env = 0.5 * (1 - Math.cos(Math.PI * i / attack));
+        } else if (i > numSamples - release) {
+          env = 0.5 * (1 + Math.cos(Math.PI * (i - (numSamples - release)) / release));
+        }
+
+        track[startIdx + i] += (lp + breath) * env * 0.40;
+      }
+    }
+
+    // 6. 古典钢琴：Salamander Grand Piano 实录三角钢琴采样。
+    function renderPianoNote(track, midiNote, startTime, duration, sampleRate, velocity) {
+      renderSampledNote(track, midiNote, startTime, duration, sampleRate, 'piano', velocity);
+    }
+
+    // 7. 编钟/云磬：宏远青铜撞击与非谐波泛音
+    function renderBianzhongNote(track, midiNote, startTime, duration, sampleRate) {
+      var freq = midiToFreq(midiNote);
+      var startIdx = Math.floor(startTime * sampleRate);
+      var noteDuration = Math.min(4.8, duration + 2.5);
+      var numSamples = Math.floor(sampleRate * noteDuration);
+
+      var partials = [
+        { mult: 1.0, gain: 0.55, decay: 2.6 },
+        { mult: 1.414, gain: 0.30, decay: 1.7 },
+        { mult: 2.76, gain: 0.18, decay: 0.95 },
+        { mult: 5.4, gain: 0.10, decay: 0.45 }
+      ];
+
+      for (var i = 0; i < numSamples; i++) {
+        if (startIdx + i >= track.length) break;
+        var t = i / sampleRate;
+        var sample = 0;
+        for (var p = 0; p < partials.length; p++) {
+          var part = partials[p];
+          sample += Math.sin(2 * Math.PI * (freq * part.mult) * t) * part.gain * Math.exp(-t / (part.decay * 0.45));
+        }
+        track[startIdx + i] += sample * 0.38;
+      }
+    }
+
+    // 8. 八音盒：清澈纯纯单钢齿拨音与微铃泛音
+    function renderMusicBoxNote(track, midiNote, startTime, duration, sampleRate) {
+      var freq = midiToFreq(midiNote);
+      var startIdx = Math.floor(startTime * sampleRate);
+      var noteDuration = Math.min(2.8, duration + 1.2);
+      var numSamples = Math.floor(sampleRate * noteDuration);
+
+      for (var i = 0; i < numSamples; i++) {
+        if (startIdx + i >= track.length) break;
+        var t = i / sampleRate;
+        var s1 = Math.sin(2 * Math.PI * freq * t);
+        var s2 = Math.sin(2 * Math.PI * (freq * 2) * t) * 0.18;
+        var env = Math.exp(-t / 0.58);
+        track[startIdx + i] += (s1 + s2) * env * 0.36;
+      }
+    }
+
+    // 渲染全曲为 Float32Array 连续波形（附带水榭空间微共鸣）
+    function synthesizeScoreToBuffer(parsedMidi, instrument, targetBpm, sampleRate) {
+      var bpmRatio = (parsedMidi.bpm || 80) / (targetBpm || 80);
+      var notes = parsedMidi.notes;
+      if (!notes || !notes.length) return new Float32Array(sampleRate);
+
+      var maxEndTime = 0;
+      for (var n = 0; n < notes.length; n++) {
+        var scaledTime = notes[n].time * bpmRatio;
+        var scaledDur = notes[n].duration * bpmRatio;
+        if (scaledTime + scaledDur > maxEndTime) maxEndTime = scaledTime + scaledDur;
+      }
+
+      var totalDuration = maxEndTime + 1.8; // 余韵留白
+      var track = new Float32Array(Math.floor(sampleRate * totalDuration));
+
+      for (var i = 0; i < notes.length; i++) {
+        var note = notes[i];
+        var sTime = note.time * bpmRatio;
+        var sDur = note.duration * bpmRatio;
+
+        switch(instrument) {
+          case 'pipa':
+            renderPipaNote(track, note.note, sTime, sDur, sampleRate, note.velocity);
+            break;
+          case 'dizi':
+            renderDiziNote(track, note.note, sTime, sDur, sampleRate);
+            break;
+          case 'dongxiao':
+          case 'flute': // 旧版暖调长笛兼容到合并音色
+            renderDongxiaoNote(track, note.note, sTime, sDur, sampleRate);
+            break;
+          case 'piano':
+            renderPianoNote(track, note.note, sTime, sDur, sampleRate, note.velocity);
+            break;
+          case 'guzheng':
+            renderSampledNote(track, note.note, sTime, sDur, sampleRate, 'guzheng', note.velocity);
+            break;
+          case 'bianzhong':
+            renderBianzhongNote(track, note.note, sTime, sDur, sampleRate);
+            break;
+          case 'music_box':
+            renderMusicBoxNote(track, note.note, sTime, sDur, sampleRate);
+            break;
+          case 'guzheng':
+          default:
+            renderGuzhengNote(track, note.note, sTime, sDur, sampleRate);
+            break;
+        }
+      }
+
+      // 水榭空间微混响（消除干涩数字生硬感，赋予民乐空灵通透的空间感）
+      var d1 = Math.floor(sampleRate * 0.034); // 34ms
+      var d2 = Math.floor(sampleRate * 0.058); // 58ms
+      // 实录音色保留原录音空间，避免额外短延迟染色。
+      var roomGain = (instrument === 'piano' || instrument === 'pipa' || instrument === 'guzheng') ? 0 : 1;
+      for (var r = 0; r < track.length; r++) {
+        var echo = 0;
+        if (r >= d1) echo += track[r - d1] * 0.13;
+        if (r >= d2) echo += track[r - d2] * 0.07;
+        track[r] += echo * roomGain;
+      }
+
+      // 归一化防爆音
+      var peak = 0;
+      for (var k = 0; k < track.length; k++) {
+        var a = Math.abs(track[k]);
+        if (a > peak) peak = a;
+      }
+      if (peak > 0.88) {
+        var scale = 0.88 / peak;
+        for (var m = 0; m < track.length; m++) track[m] *= scale;
+      }
+
+      return track;
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // WAV 格式 Blob 生成器（用于原生 HTML5 连续循环播放）
+    // ═══════════════════════════════════════════════════════════════
+    function encodeWAVBlob(samples, sampleRate) {
+      var buffer = new ArrayBuffer(44 + samples.length * 2);
+      var view = new DataView(buffer);
+      function writeString(offset, string) {
+        for (var i = 0; i < string.length; i++) view.setUint8(offset + i, string.charCodeAt(i));
+      }
+      writeString(0, 'RIFF');
+      view.setUint32(4, 36 + samples.length * 2, true);
+      writeString(8, 'WAVE');
+      writeString(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); // PCM
+      view.setUint16(22, 1, true); // mono
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeString(36, 'data');
+      view.setUint32(40, samples.length * 2, true);
+
+      var offset = 44;
+      for (var i = 0; i < samples.length; i++) {
+        var s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+        offset += 2;
+      }
+      return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    function blobToBase64(blob) {
+      return new Promise(function(resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function() {
+          var result = String(reader.result || '');
+          var comma = result.indexOf(',');
+          if (comma < 0) reject(new Error('音频编码失败'));
+          else resolve(result.substring(comma + 1));
+        };
+        reader.onerror = function() { reject(new Error('读取 WAV 文件失败')); };
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function exportTuneForRadio(tune) {
+      if (isExportingTune) return;
+      if (!tune || !tune.abc_code) {
+        showToast('这首曲目没有可导出的乐谱');
+        return;
+      }
+      if (typeof Bridge === 'undefined' || !Bridge.saveFileAs) {
+        showToast('当前宿主不支持保存音频文件');
+        return;
+      }
+
+      isExportingTune = true;
+      renderLibrary();
+      showToast('正在生成《' + tune.title + '》的 WAV…');
+      try {
+        selectTune(tune);
+        var audioBuffer = currentAudioBuffer;
+        if (!audioBuffer || !audioBuffer._rawSamples) throw new Error('音频生成失败');
+        var wavBlob = encodeWAVBlob(audioBuffer._rawSamples, audioBuffer._sampleRate);
+        var safeTitle = String(tune.title || '乐坊曲目').replace(/[\u0000-\u001f\\/:*?"<>|]/g, '_').replace(/[. ]+$/g, '').trim().substring(0, 60) || '乐坊曲目';
+        var saveResult = parseBridge(await Bridge.saveFileAs(safeTitle + '.wav', await blobToBase64(wavBlob)));
+        if (saveResult && saveResult.success) {
+          showToast('WAV 已保存；到 AI 电台背景音点“导入”即可使用');
+        } else if (saveResult && saveResult.error === 'User cancelled') {
+          showToast('已取消保存');
+        } else {
+          throw new Error(saveResult && saveResult.error ? saveResult.error : '保存失败');
+        }
+      } catch(e) {
+        showToast('导出失败: ' + (e.message || e));
+      } finally {
+        isExportingTune = false;
+        renderLibrary();
+      }
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // WAV 格式编码器（用于生成标准音频文件供给宿主 musicPlayer 后台常驻）
+    // ═══════════════════════════════════════════════════════════════
+    function encodeWAV(samples, sampleRate) {
+      var buffer = new ArrayBuffer(44 + samples.length * 2);
+      var view = new DataView(buffer);
+      function writeString(offset, string) {
+        for (var i = 0; i < string.length; i++) view.setUint8(offset + i, string.charCodeAt(i));
+      }
+      writeString(0, 'RIFF');
+      view.setUint32(4, 36 + samples.length * 2, true);
+      writeString(8, 'WAVE');
+      writeString(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); // PCM
+      view.setUint16(22, 1, true); // mono
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeString(36, 'data');
+      view.setUint32(40, samples.length * 2, true);
+
+      var offset = 44;
+      for (var i = 0; i < samples.length; i++) {
+        var s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+        offset += 2;
+      }
+
+      // 转为 base64
+      var bytes = new Uint8Array(buffer);
+      var binary = '';
+      var len = bytes.byteLength;
+      var chunkSize = 8192;
+      for (var c = 0; c < len; c += chunkSize) {
+        var slice = bytes.subarray(c, Math.min(c + chunkSize, len));
+        binary += String.fromCharCode.apply(null, slice);
+      }
+      return btoa(binary);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 音频播放核心控制（AudioContext）
+    // ═══════════════════════════════════════════════════════════════
+    function getAudioContext() {
+      if (!audioCtx) {
+        var AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) audioCtx = new AudioCtx();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+      return audioCtx;
+    }
+
+    function prepareCurrentAudio() {
+      currentAudioBuffer = null;
+      if (!currentTune) return null;
+      var ctx = getAudioContext();
+      if (!ctx) return null;
+
+      try {
+        var parsed = ABCJS.parseOnly(currentTune.abc_code);
+        if (!parsed || !parsed.length) return null;
+        var midiBytes = ABCJS.synth.getMidiFile(parsed[0], { midiOutputType: 'binary' });
+        var parsedMidi = parseMidiEvents(midiBytes);
+
+        var sampleRate = ctx.sampleRate || 44100;
+        var floatSamples = synthesizeScoreToBuffer(parsedMidi, currentInst, currentBpm, sampleRate);
+
+        var audioBuf = ctx.createBuffer(1, floatSamples.length, sampleRate);
+        audioBuf.copyToChannel(floatSamples, 0);
+
+        currentAudioBuffer = audioBuf;
+        currentAudioBuffer._rawSamples = floatSamples;
+        currentAudioBuffer._sampleRate = sampleRate;
+        return audioBuf;
+      } catch(e) {
+        console.error('音频预合成失败', e);
+        return null;
+      }
+    }
+
+    function playAudio(offset) {
+      stopAudio();
+      var ctx = getAudioContext();
+      if (!ctx) return;
+      if (!currentAudioBuffer) prepareCurrentAudio();
+      if (!currentAudioBuffer) return;
+
+      var offsetSec = offset || 0;
+      if (offsetSec >= currentAudioBuffer.duration) offsetSec = 0;
+
+      activeSource = ctx.createBufferSource();
+      activeSource.buffer = currentAudioBuffer;
+      activeSource.connect(ctx.destination);
+
+      playStartTime = ctx.currentTime - offsetSec;
+      activeSource.start(0, offsetSec);
+      isPlaying = true;
+      updatePlayIcons(true);
+
+      activeSource.onended = function() {
+        if (!isPlaying) return;
+        if (isLooping) {
+          playAudio(0);
+        } else {
+          stopAudio();
+          updateProgressUI(0);
+        }
+      };
+
+      startProgressLoop();
+    }
+
+    function pauseAudio() {
+      if (!isPlaying || !activeSource) return;
+      var ctx = getAudioContext();
+      playPauseOffset = ctx.currentTime - playStartTime;
+      try { activeSource.stop(); } catch(e){}
+      activeSource = null;
+      isPlaying = false;
+      updatePlayIcons(false);
+      cancelAnimationFrame(animFrame);
+    }
+
+    function stopAudio() {
+      if (activeSource) {
+        try { activeSource.stop(); } catch(e){}
+        activeSource = null;
+      }
+      isPlaying = false;
+      playPauseOffset = 0;
+      updatePlayIcons(false);
+      cancelAnimationFrame(animFrame);
+    }
+
+    function updatePlayIcons(playing) {
+      document.getElementById('play-icon').style.display = playing ? 'none' : 'block';
+      document.getElementById('pause-icon').style.display = playing ? 'block' : 'none';
+    }
+
+    function formatTime(sec) {
+      var s = Math.floor(sec || 0);
+      var m = Math.floor(s / 60);
+      var rem = s % 60;
+      return m + ':' + (rem < 10 ? '0' : '') + rem;
+    }
+
+    function updateProgressUI(curTime) {
+      if (!currentAudioBuffer) return;
+      var dur = currentAudioBuffer.duration || 1;
+      var pct = Math.min(100, (curTime / dur) * 100);
+      document.getElementById('progress-fill').style.width = pct + '%';
+      document.getElementById('time-lbl').textContent = formatTime(curTime);
+    }
+
+    function startProgressLoop() {
+      cancelAnimationFrame(animFrame);
+      function loop() {
+        if (!isPlaying || !activeSource) return;
+        var ctx = getAudioContext();
+        var cur = ctx.currentTime - playStartTime;
+        updateProgressUI(cur);
+        animFrame = requestAnimationFrame(loop);
+      }
+      animFrame = requestAnimationFrame(loop);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 沉浸循环伴奏（原生 HTML5 Audio 媒体通道循环，零宿主依赖、不挂起不静音）
+    // ═══════════════════════════════════════════════════════════════
+    var backgroundFilePath = null;
+
+    async function startBackgroundPlay() {
+      if (!currentTune) return;
+      stopAudio(); // 停止网页前台实时发音
+      showToast('正在生成音频并启动连播...');
+
+      try {
+        if (!currentAudioBuffer) prepareCurrentAudio();
+        if (!currentAudioBuffer || !currentAudioBuffer._rawSamples) {
+          throw new Error('音频数据生成失败');
+        }
+
+        var wavBlob = encodeWAVBlob(currentAudioBuffer._rawSamples, currentAudioBuffer._sampleRate);
+        var backgroundBase64 = await blobToBase64(wavBlob);
+        backgroundFilePath = await Bridge.writeFile('background_' + currentTune.id + '.wav', backgroundBase64);
+        if (!backgroundFilePath) throw new Error('无法保存后台播放音频');
+        currentTune.background_file = backgroundFilePath;
+        var savedTuneIndex = tunes.findIndex(function(tune) { return tune.id === currentTune.id; });
+        if (savedTuneIndex >= 0) {
+          tunes[savedTuneIndex].background_file = backgroundFilePath;
+          await saveLibrary();
+        }
+
+        var instName = INSTRUMENT_NAMES[currentInst] || '国风乐器';
+
+        var backgroundVolume = Number(localStorage.getItem('melody_background_volume') || '25') / 100;
+        await Bridge.musicBackgroundPlay(backgroundFilePath, backgroundVolume);
+        isBgPlaying = true;
+        updateBgBar(true, currentTune.title, instName);
+        showToast('沉浸伴奏循环连播已就绪');
+      } catch(e) {
+        showToast('启动连播失败: ' + (e.message || e));
+      }
+    }
+
+    function stopBackgroundPlay() {
+      Bridge.musicBackgroundStop();
+      stopAudio();
+      isBgPlaying = false;
+      updateBgBar(false);
+      showToast('已停止循环伴奏');
+    }
+
+    function updateBgBar(active, title, inst) {
+      var bar = document.getElementById('bg-bar');
+      if (active) {
+        bar.style.display = 'flex';
+        document.getElementById('bg-bar-text').textContent = '正在沉浸连播: 《' + title + '》（' + inst + '）';
+      } else {
+        bar.style.display = 'none';
+      }
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 乐谱渲染与界面更新
+    // ═══════════════════════════════════════════════════════════════
+    function selectTune(tune) {
+      currentTune = tune;
+      stopAudio();
+
+      document.getElementById('cur-title').textContent = tune.title;
+      document.getElementById('cur-desc').textContent = tune.description || '暂无意境说明';
+
+      currentInst = tune.instrument === 'flute' ? 'dongxiao' : (tune.instrument || 'guzheng');
+      updateInstrumentTabs(currentInst);
+
+      currentBpm = tune.bpm || 76;
+      document.getElementById('bpm-slider').value = currentBpm;
+      document.getElementById('bpm-val').textContent = currentBpm + ' BPM';
+
+      // 提取调号与节拍
+      var meterMatch = tune.abc_code.match(/M:\s*([^\n\r]+)/i);
+      var keyMatch = tune.abc_code.match(/K:\s*([^\n\r]+)/i);
+      document.getElementById('cur-meter').textContent = (meterMatch ? meterMatch[1].trim() : '4/4') + ' 拍';
+      document.getElementById('cur-key').textContent = (keyMatch ? keyMatch[1].trim() : 'C') + ' 调';
+      document.getElementById('cur-inst-tag').textContent = INSTRUMENT_NAMES[currentInst] || '民乐';
+
+      // 渲染五线谱矢量 SVG
+      renderScore(tune.abc_code);
+
+      // 预编译当前音频波形
+      prepareCurrentAudio();
+      updateProgressUI(0);
+      renderLibrary();
+    }
+
+    function renderScore(abcCode) {
+      var el = document.getElementById('sheet-canvas');
+      el.innerHTML = '';
+      try {
+        ABCJS.renderAbc('sheet-canvas', abcCode, {
+          responsive: 'resize',
+          scale: 0.9,
+          paddingtop: 4,
+          paddingbottom: 4,
+          paddingleft: 8,
+          paddingright: 8,
+          staffwidth: Math.min(390, window.innerWidth - 72)
+        });
+      } catch(e) {
+        el.textContent = '乐谱渲染异常: ' + e.message;
+      }
+    }
+
+    function updateInstrumentTabs(inst) {
+      document.querySelectorAll('.inst-tab').forEach(function(btn) {
+        btn.classList.toggle('active', btn.getAttribute('data-inst') === inst);
+      });
+      document.getElementById('cur-inst-tag').textContent = INSTRUMENT_NAMES[inst] || '民乐';
+    }
+
+    function renderLibrary() {
+      var list = document.getElementById('library-list');
+      list.innerHTML = '';
+
+      tunes.forEach(function(tune) {
+        var isCur = currentTune && currentTune.id === tune.id;
+        var item = document.createElement('div');
+        item.className = 'tune-item' + (isCur ? ' active' : '');
+
+        var instName = INSTRUMENT_NAMES[tune.instrument] || '国风';
+        item.innerHTML = [
+          '<div class="tune-item-left">',
+          '  <div class="tune-item-title">' + escapeHtml(tune.title) + '</div>',
+          '  <div class="tune-item-meta">',
+          '    <span>' + instName + '</span>',
+          '    <span>·</span>',
+          '    <span>' + (tune.bpm || 80) + ' BPM</span>',
+          '  </div>',
+          '</div>',
+          '<div class="tune-item-ops">',
+          '  <button class="small-icon-btn btn-play-tune" title="播放此曲">▶</button>',
+          '  <button class="small-icon-btn btn-export-tune" title="导出为电台背景音" aria-label="导出为电台背景音"' + (isExportingTune ? ' disabled' : '') + '><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="3" x2="12" y2="15"/></svg>导出</button>',
+          '  <button class="small-icon-btn btn-del-tune" title="删除">✕</button>',
+          '</div>'
+        ].join('');
+
+        item.querySelector('.tune-item-left').onclick = function() {
+          selectTune(tune);
+        };
+        item.querySelector('.btn-play-tune').onclick = function(e) {
+          e.stopPropagation();
+          selectTune(tune);
+          playAudio(0);
+        };
+        item.querySelector('.btn-export-tune').onclick = function(e) {
+          e.stopPropagation();
+          exportTuneForRadio(tune);
+        };
+        item.querySelector('.btn-del-tune').onclick = function(e) {
+          e.stopPropagation();
+          deleteTune(tune.id);
+        };
+
+        list.appendChild(item);
+      });
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, function(c){
+        return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c];
+      });
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 本地曲库与沙箱数据同步
+    // ═══════════════════════════════════════════════════════════════
+    // ═══════════════════════════════════════════════════════════════
+    // 本地曲库与自动同步机制（确保进入即是最新、静默比对与下拉刷新）
+    // ═══════════════════════════════════════════════════════════════
+    var lastLibraryRaw = '';
+
+    function mergeWithPresets(userTunes) {
+      if (!Array.isArray(userTunes)) userTunes = [];
+      var existing = {};
+      var res = [];
+      for (var i = 0; i < userTunes.length; i++) {
+        var t = userTunes[i];
+        if (t && t.id && !existing[t.id]) {
+          existing[t.id] = true;
+          res.push(t);
+        }
+      }
+      for (var j = 0; j < PRESET_TUNES.length; j++) {
+        var p = PRESET_TUNES[j];
+        if (!existing[p.id]) {
+          existing[p.id] = true;
+          res.push(p);
+        }
+      }
+      return res;
+    }
+
+    async function saveLibrary() {
+      var dataStr = JSON.stringify(tunes);
+      lastLibraryRaw = dataStr;
+      if (typeof Bridge !== 'undefined' && Bridge.setData) {
+        await Bridge.setData(LIBRARY_KEY, dataStr);
+      } else {
+        localStorage.setItem(LIBRARY_KEY, dataStr);
+      }
+    }
+
+    async function drainPending() {
+      var added = 0;
+      if (typeof Bridge === 'undefined' || !Bridge.listData) return added;
+      try {
+        var rawKeys = await Bridge.listData();
+        var keys = parseBridge(rawKeys) || [];
+        if (typeof keys === 'string') {
+          try { keys = JSON.parse(keys); } catch(e){}
+        }
+        if (!Array.isArray(keys)) return added;
+
+        for (var i = 0; i < keys.length; i++) {
+          var k = String(keys[i] || '');
+          if (k.indexOf('melody_pending_meta_') === 0) {
+            var raw = await Bridge.getData(k);
+            var meta = parseBridge(raw);
+            if (meta && meta.title && meta.abc_code) {
+              var exists = tunes.some(function(t) { return t.id === meta.id; });
+              if (!exists) {
+                tunes.unshift(meta);
+                added++;
+              }
+            }
+            try { await Bridge.deleteData(k); } catch(e){}
+          }
+        }
+      } catch(e) {
+        console.error('drainPending error:', e);
+      }
+      return added;
+    }
+
+    async function loadLibrary(showToastMsg) {
+      var raw = null;
+      if (typeof Bridge !== 'undefined' && Bridge.getData) {
+        raw = await Bridge.getData(LIBRARY_KEY);
+      } else {
+        raw = localStorage.getItem(LIBRARY_KEY);
+      }
+
+      var loaded = parseBridge(raw);
+      tunes = mergeWithPresets(loaded);
+
+      var drained = await drainPending();
+      if (drained > 0 || !loaded) {
+        await saveLibrary();
+      } else {
+        lastLibraryRaw = (typeof raw === 'string') ? raw : JSON.stringify(tunes);
+      }
+
+      if (tunes.length) {
+        selectTune(tunes[0]);
+      } else {
+        renderLibrary();
+      }
+
+      if (showToastMsg) {
+        showToast(drained > 0 ? '已同步 ' + drained + ' 首新乐谱' : '曲库已是最新状态');
+      }
+    }
+
+    // 静默快速比对（当后台大模型完成谱曲时，页面无需手动点击即可自动吸纳并呈现）
+    async function checkAndSyncSilent() {
+      try {
+        var raw = null;
+        if (typeof Bridge !== 'undefined' && Bridge.getData) {
+          raw = await Bridge.getData(LIBRARY_KEY);
+        } else {
+          raw = localStorage.getItem(LIBRARY_KEY);
+        }
+
+        var str = (typeof raw === 'string') ? raw : JSON.stringify(raw);
+        if (str && str !== lastLibraryRaw) {
+          await loadLibrary(false);
+          return;
+        }
+
+        // 检查是否有未合并的 pending 键
+        if (typeof Bridge !== 'undefined' && Bridge.listData) {
+          var keys = parseBridge(await Bridge.listData()) || [];
+          if (Array.isArray(keys)) {
+            var hasPending = keys.some(function(k) { return String(k).indexOf('melody_pending_meta_') === 0; });
+            if (hasPending) {
+              await loadLibrary(false);
+            }
+          }
+        }
+      } catch(e) {}
+    }
+
+    function deleteTune(id) {
+      if (tunes.length <= 1) {
+        showToast('至少保留一首乐谱');
+        return;
+      }
+      tunes = tunes.filter(function(t) { return t.id !== id; });
+      saveLibrary();
+      if (currentTune && currentTune.id === id) {
+        selectTune(tunes[0]);
+      } else {
+        renderLibrary();
+      }
+      showToast('已删除乐谱');
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // AI 灵感谱曲（Bridge.callAI 主会话互通接口）
+    // ═══════════════════════════════════════════════════════════════
+    async function requestAiMelody() {
+      var prompt = document.getElementById('ai-prompt-input').value.trim();
+      var inst = document.getElementById('ai-inst-select').value;
+      if (!prompt) {
+        showToast('请输入乐曲意境或主题');
+        return;
+      }
+
+      var btn = document.getElementById('btn-submit-ai');
+      btn.disabled = true;
+      btn.textContent = 'AI 正在挥毫记谱中...';
+
+      var fullPrompt = [
+        '请你作为音乐家与记谱专家，根据需求创作一首美妙动听、节奏完整的 ABC 记谱法（ABC Notation）乐曲：',
+        '【主题要求】：' + prompt,
+        '【推荐乐器】：' + INSTRUMENT_NAMES[inst],
+        '【输出规则】：请直接调用 generate_melody 工具，或者在回答中包含完整的标准 ABC 记谱代码（包含 X:, T:, M:, L:, Q:, K: 表头与旋律小节）。'
+      ].join('\n');
+
+      try {
+        var reply = '';
+        if (typeof Bridge !== 'undefined' && Bridge.callAI) {
+          var res = await Bridge.callAI(fullPrompt, { syncToChat: true, loadHistory: true });
+          if (typeof res === 'string') {
+            try { var p = JSON.parse(res); reply = p.text || p.content || res; } catch(e){ reply = res; }
+          } else if (res && typeof res === 'object') {
+            reply = res.text || res.content || res.message || '';
+          }
+        } else {
+          reply = '```abc\nX:9\nT:溪行听泉\nM:2/4\nL:1/8\nQ:1/4=84\nK:G\nD G A B | d B A G | E G A B | A4 |\nd B A G | E D G2 | A B A G | G4 |]\n```';
+        }
+
+        // 先触发一次本地同步
+        await loadLibrary(false);
+
+        // 同时支持兜底提取文本中的 ABC 乐谱
+        var abcCode = '';
+        var abcMatch = reply.match(/```(?:abc)?([\s\S]*?)```/i);
+        if (abcMatch) {
+          abcCode = abcMatch[1].trim();
+        } else if (reply.indexOf('X:') !== -1 && reply.indexOf('K:') !== -1) {
+          var xIdx = reply.indexOf('X:');
+          abcCode = reply.substring(xIdx).trim();
+        }
+
+        if (abcCode && abcCode.indexOf('X:') !== -1 && abcCode.indexOf('K:') !== -1) {
+          var titleMatch = abcCode.match(/T:\s*([^\n\r]+)/i);
+          var title = titleMatch ? titleMatch[1].trim() : 'AI 即兴曲';
+
+          var alreadyExists = tunes.some(function(t) { return t.title === title || t.abc_code === abcCode; });
+          if (!alreadyExists) {
+            var newTune = {
+              id: 'ai_' + Date.now().toString(36),
+              title: title,
+              instrument: inst,
+              bpm: 80,
+              description: prompt,
+              abc_code: abcCode
+            };
+            tunes.unshift(newTune);
+            await saveLibrary();
+            selectTune(newTune);
+          }
+        }
+
+        closeAiModal();
+        showToast('乐谱已就绪！');
+      } catch(e) {
+        showToast('谱曲异常: ' + (e.message || e));
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg> 开始即兴谱曲';
+      }
+    }
+
+    function openAiModal() { document.getElementById('ai-modal').classList.add('open'); }
+    function closeAiModal() { document.getElementById('ai-modal').classList.remove('open'); }
+
+    function openCodeModal(isCustom) {
+      var modal = document.getElementById('code-modal');
+      var titleInput = document.getElementById('custom-title-input');
+      var codeArea = document.getElementById('custom-code-area');
+      var modalTitle = document.getElementById('code-modal-title');
+
+      if (isCustom) {
+        modalTitle.textContent = '新建自定义乐谱';
+        titleInput.value = '';
+        titleInput.readOnly = false;
+        codeArea.value = 'X:1\nT:新乐谱\nM:4/4\nL:1/4\nQ:1/4=80\nK:C\nC D E F | G A B c |]';
+      } else if (currentTune) {
+        modalTitle.textContent = '查看 ABC 源码';
+        titleInput.value = currentTune.title;
+        titleInput.readOnly = false;
+        codeArea.value = currentTune.abc_code;
+      }
+      modal.classList.add('open');
+    }
+    function closeCodeModal() { document.getElementById('code-modal').classList.remove('open'); }
+
+    function saveCustomCode() {
+      var title = document.getElementById('custom-title-input').value.trim() || '自创乐谱';
+      var code = document.getElementById('custom-code-area').value.trim();
+      if (!code) {
+        showToast('ABC 代码不能为空');
+        return;
+      }
+
+      var newTune = {
+        id: 'user_' + Date.now().toString(36),
+        title: title,
+        instrument: currentInst,
+        bpm: currentBpm,
+        description: '用户自创或编辑乐谱',
+        abc_code: code
+      };
+
+      tunes.unshift(newTune);
+      saveLibrary();
+      selectTune(newTune);
+      closeCodeModal();
+      showToast('已保存乐谱《' + title + '》');
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 事件绑定与下拉刷新初始化
+    // ═══════════════════════════════════════════════════════════════
+    function initEvents() {
+      // 播放/暂停
+      document.getElementById('btn-play-pause').onclick = function() {
+        if (isPlaying) pauseAudio();
+        else playAudio(playPauseOffset);
+      };
+
+      // 移至后台常驻
+      document.getElementById('btn-bg-play').onclick = startBackgroundPlay;
+      document.getElementById('btn-stop-bg').onclick = stopBackgroundPlay;
+    var backgroundVolume = document.getElementById('background-volume');
+    backgroundVolume.value = localStorage.getItem('melody_background_volume') || '25';
+    document.getElementById('background-volume-value').textContent = backgroundVolume.value + '%';
+    backgroundVolume.oninput = function() {
+      localStorage.setItem('melody_background_volume', this.value);
+      document.getElementById('background-volume-value').textContent = this.value + '%';
+      Bridge.musicBackgroundVolume(Number(this.value) / 100);
+    };
+
+      // 进度条拖拽/点击跳播
+      document.getElementById('progress-track').onclick = function(e) {
+        if (!currentAudioBuffer) return;
+        var rect = this.getBoundingClientRect();
+        var pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        var targetSec = pct * currentAudioBuffer.duration;
+        playPauseOffset = targetSec;
+        updateProgressUI(targetSec);
+        if (isPlaying) playAudio(targetSec);
+      };
+
+      // 循环按钮
+      document.getElementById('btn-loop').onclick = function() {
+        isLooping = !isLooping;
+        this.style.color = isLooping ? 'var(--accent)' : 'inherit';
+        this.style.borderColor = isLooping ? 'var(--accent)' : 'var(--line)';
+        showToast(isLooping ? '单曲循环开启' : '单曲循环关闭');
+      };
+
+      // 速度滑块
+      var bpmSlider = document.getElementById('bpm-slider');
+      bpmSlider.oninput = function() {
+        currentBpm = parseInt(this.value, 10);
+        document.getElementById('bpm-val').textContent = currentBpm + ' BPM';
+      };
+      bpmSlider.onchange = function() {
+        currentBpm = parseInt(this.value, 10);
+        if (currentTune) currentTune.bpm = currentBpm;
+        prepareCurrentAudio();
+        if (isPlaying) playAudio(0);
+      };
+
+      // 乐器切换
+      document.getElementById('inst-tabs').onclick = function(e) {
+        var tab = e.target.closest('.inst-tab');
+        if (!tab) return;
+        var inst = tab.getAttribute('data-inst');
+        if (inst === currentInst) return;
+        currentInst = inst;
+        updateInstrumentTabs(inst);
+        if (currentTune) currentTune.instrument = inst;
+        prepareCurrentAudio();
+        if (isPlaying) playAudio(0);
+        showToast('已切换乐器: ' + (INSTRUMENT_NAMES[inst] || inst));
+      };
+
+      // AI 谱曲弹窗
+      document.getElementById('btn-open-ai').onclick = openAiModal;
+      document.getElementById('btn-close-ai').onclick = closeAiModal;
+      document.getElementById('btn-submit-ai').onclick = requestAiMelody;
+
+      // 查看代码 / 自定义乐谱
+      document.getElementById('btn-view-code').onclick = function() { openCodeModal(false); };
+      document.getElementById('btn-open-custom').onclick = function() { openCodeModal(true); };
+      document.getElementById('btn-close-code').onclick = closeCodeModal;
+      document.getElementById('btn-save-custom').onclick = saveCustomCode;
+
+      // ═══════════════════════════════════════════════════════════════
+      // 下拉刷新手势交互（Pull-to-Refresh）
+      // ═══════════════════════════════════════════════════════════════
+      var touchStartY = 0;
+      var pullIndicator = document.getElementById('pull-indicator');
+      var pullText = document.getElementById('pull-text');
+
+      document.addEventListener('touchstart', function(e) {
+        if (window.scrollY === 0 && e.touches && e.touches.length === 1) {
+          touchStartY = e.touches[0].clientY;
+        } else {
+          touchStartY = 0;
+        }
+      }, { passive: true });
+
+      document.addEventListener('touchmove', function(e) {
+        if (!touchStartY || window.scrollY > 0 || !e.touches || !e.touches.length) return;
+        var dist = e.touches[0].clientY - touchStartY;
+        if (dist > 15) {
+          pullIndicator.classList.add('pulling');
+          if (dist >= 65) {
+            pullText.textContent = '释放立即同步乐曲';
+          } else {
+            pullText.textContent = '下拉即可刷新乐库...';
+          }
+        }
+      }, { passive: true });
+
+      document.addEventListener('touchend', function(e) {
+        if (!touchStartY) return;
+        var endY = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0].clientY : 0;
+        var dist = endY - touchStartY;
+        touchStartY = 0;
+
+        if (dist >= 65 && window.scrollY === 0) {
+          pullIndicator.classList.add('refreshing');
+          pullText.textContent = '正在同步最新乐谱...';
+          loadLibrary(true).finally(function() {
+            setTimeout(function() {
+              pullIndicator.classList.remove('refreshing', 'pulling');
+            }, 300);
+          });
+        } else {
+          pullIndicator.classList.remove('pulling');
+        }
+      });
+
+      // ═══════════════════════════════════════════════════════════════
+      // 每次切入/进入页面 100% 自动同步为最新
+      // ═══════════════════════════════════════════════════════════════
+      window.addEventListener('pageshow', function() { loadLibrary(false); });
+      window.addEventListener('focus', function() { loadLibrary(false); });
+      document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'visible') {
+          loadLibrary(false);
+        }
+      });
+
+      // 用户每次触屏操作轻量静默检测
+      var lastTouchCheck = 0;
+      document.addEventListener('touchstart', function() {
+        var now = Date.now();
+        if (now - lastTouchCheck > 1800) {
+          lastTouchCheck = now;
+          checkAndSyncSilent();
+        }
+      }, { passive: true });
+
+      // 定时静默轮询（每 2.5 秒，纯本地无损比对，AI 刚生成即在前端自动冒出）
+      setInterval(checkAndSyncSilent, 2500);
+    }
+
+    // 启动
+    initEvents();
+    loadLibrary(false);
+
+  })();
+  </script>
+</body>
+</html>

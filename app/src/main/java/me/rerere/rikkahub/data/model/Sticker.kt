@@ -8,7 +8,6 @@ package me.rerere.rikkahub.data.model
 
 import kotlinx.serialization.Serializable
 
-/** A public sticker card stored in the shared Supabase catalog. */
 @Serializable
 data class Sticker(
     val name: String,

@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.service
 
 import android.content.Context
 import android.util.Log
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -23,6 +24,23 @@ data class AssistantWakeRequest(
     val retryCount: Int = 0,
     val notBeforeMs: Long = 0L,
 )
+
+/** 使用持久化事件 ID 和时间，队列重试只更新原通知。 */
+internal fun AssistantWakeRequest.toAiSaySystemNotification(): me.rerere.ai.ui.UIMessage? {
+    if (source != "aisay") return null
+    return me.rerere.ai.ui.UIMessage(
+        id = kotlin.uuid.Uuid.parse(id),
+        role = me.rerere.ai.core.MessageRole.SYSTEM,
+        parts = listOf(me.rerere.ai.ui.UIMessagePart.Text(
+            "🔔 [AISay 唤醒] " + prompt.substringBefore("。请")
+        )),
+        createdAt = kotlin.time.Instant.fromEpochMilliseconds(createdAt)
+            .toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()),
+        metadata = kotlinx.serialization.json.buildJsonObject {
+            put("aisay_wake_notification", kotlinx.serialization.json.JsonPrimitive(true))
+        },
+    )
+}
 
 @Serializable
 private data class AssistantWakeQueueState(
@@ -118,13 +136,22 @@ internal object AssistantWakeQueue {
     }
 
     fun defer(context: Context, requestIds: Collection<String>) = synchronized(lock) {
+        defer(context, requestIds, delayMs = null)
+    }
+
+    fun deferFor(context: Context, requestIds: Collection<String>, delayMs: Long) = synchronized(lock) {
+        defer(context, requestIds, delayMs = delayMs)
+    }
+
+    private fun defer(context: Context, requestIds: Collection<String>, delayMs: Long?) = synchronized(lock) {
         val ids = requestIds.toSet()
         val state = read(context)
         val now = System.currentTimeMillis()
         val deferred = state.requests.filter { it.id in ids }.map { request ->
+            val retryCount = request.retryCount + 1
             request.copy(
-                retryCount = request.retryCount + 1,
-                notBeforeMs = now + retryDelayMs(request.retryCount + 1),
+                retryCount = retryCount,
+                notBeforeMs = now + (delayMs ?: retryDelayMs(retryCount)),
             )
         }
         val remaining = state.requests.filterNot { it.id in ids }
@@ -140,6 +167,11 @@ internal object AssistantWakeQueue {
 
     fun hasPending(context: Context): Boolean = synchronized(lock) { read(context).requests.isNotEmpty() }
 
+    fun hasPendingForAssistant(context: Context, assistantId: String): Boolean = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        read(context).requests.any { it.assistantId == assistantId && it.source != "desire" && it.notBeforeMs <= now + 60_000L }
+    }
+
     internal fun selectBatch(
         requests: List<AssistantWakeRequest>,
         nowMs: Long = System.currentTimeMillis(),
@@ -150,8 +182,8 @@ internal object AssistantWakeQueue {
 
     internal fun buildCombinedPrompt(requests: List<AssistantWakeRequest>): String = buildString {
         appendLine("本次因多个后台事件被唤醒。请综合处理所有请求，组织成一次自然回应，不要逐项机械汇报。")
-        if (requests.any { it.source == "workflow" || it.source == "plugin" }) {
-            appendLine("只要任一工作流或插件有明确执行要求，就不允许用 [PASS] 跳过整个批次。")
+        if (requests.any { it.source == "workflow" || it.source == "plugin" || it.source == "aisay" }) {
+            appendLine("只要任一工作流、插件或 AISay 监控有明确执行要求，就不允许用 [PASS] 跳过整个批次。")
         }
         requests.forEachIndexed { index, request ->
             appendLine()

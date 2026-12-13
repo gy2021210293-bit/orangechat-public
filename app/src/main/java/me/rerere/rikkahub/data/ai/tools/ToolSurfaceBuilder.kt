@@ -11,19 +11,26 @@ import kotlinx.serialization.json.Json
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessage
 import kotlinx.serialization.json.jsonObject
+import me.rerere.rikkahub.data.ai.ChatImageAssetService
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.desire.buildChatAutonomousItemTool
+import me.rerere.rikkahub.data.ai.desire.AutonomousScheduleTools
 import me.rerere.ai.provider.Modality
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.memory.v1.MemoryEmbeddingService
+import me.rerere.rikkahub.data.memory.v1.MemoryImageService
+import me.rerere.rikkahub.data.journal.JournalWeatherService
 import me.rerere.rikkahub.data.memory.v1.MemoryRepositoryV1
 import me.rerere.rikkahub.data.model.MemoryMode
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.studio.StudioStore
+import me.rerere.rikkahub.data.studio.buildStudioTools
+import me.rerere.rikkahub.data.music.NeteaseMusicClient
 import me.rerere.rikkahub.plugin.provider.PluginToolProvider
 
 /**
@@ -51,7 +58,17 @@ class ToolSurfaceBuilder(
     private val memoryEmbeddingService: MemoryEmbeddingService? = null,
     private val conversationRepository: ConversationRepository? = null,
     private val desireRepository: me.rerere.rikkahub.data.ai.desire.DesireRepository? = null,
+    private val autonomousWakeScheduler: me.rerere.rikkahub.data.ai.desire.AutonomousWakeScheduler? = null,
     private val xiaohongshuBrowser: XiaohongshuBackgroundBrowser? = null,
+    private val memoryImageService: MemoryImageService? = null,
+    private val dietRepository: me.rerere.rikkahub.data.diet.DietRepository? = null,
+    private val periodRepository: me.rerere.rikkahub.data.period.PeriodRepository? = null,
+    private val dailyCheckinRepository: me.rerere.rikkahub.data.checkin.DailyCheckinRepository? = null,
+    private val journalWeatherService: JournalWeatherService? = null,
+    private val insightPoolService: me.rerere.rikkahub.data.insight.InsightPoolService? = null,
+    private val studioStore: StudioStore? = null,
+    private val studioMusic: NeteaseMusicClient? = null,
+    private val chatImageAssetService: ChatImageAssetService? = null,
 ) {
     suspend fun closeXiaohongshuSession(sessionId: String) {
         xiaohongshuBrowser?.closeSession(sessionId)
@@ -63,22 +80,93 @@ class ToolSurfaceBuilder(
         invocationContext: ToolInvocationContext,
         recentMessages: List<UIMessage> = emptyList(),
         workspaceCwd: String? = null,
+        autonomousWake: Boolean = false,
     ): List<Tool> = buildList {
-        if (!invocationContext.isHeadless && invocationContext.callerAssistantId == assistant.id.toString()) {
-            if (desireRepository != null) {
-                add(buildChatAutonomousItemTool(assistant.id.toString(), desireRepository))
+        insightPoolService?.let { service ->
+            if (invocationContext.callerAssistantId == assistant.id.toString()) {
+                add(service.createReadTool(assistant.id.toString()))
+            }
+        }
+
+        if ((!invocationContext.isHeadless || autonomousWake) && invocationContext.callerAssistantId == assistant.id.toString()) {
+            if (desireRepository != null && autonomousWakeScheduler != null) {
+                add(buildChatAutonomousItemTool(assistant.id.toString(), desireRepository, if (autonomousWake) null else autonomousWakeScheduler))
+                addAll(AutonomousScheduleTools.build(assistant.id.toString(), desireRepository, autonomousWakeScheduler))
             }
         }
         if ((!invocationContext.isHeadless || invocationContext.enableXiaohongshuBrowse) &&
             !invocationContext.callerConversationId.isNullOrBlank()
         ) {
             xiaohongshuBrowser?.let { browser ->
-                add(browser.createTool(invocationContext.callerConversationId))
+                add(browser.createTool(invocationContext.callerConversationId, invocationContext.modelCanSeeImages))
             }
+        }
+
+        if ((!invocationContext.isHeadless || autonomousWake) && studioStore != null && studioMusic != null) {
+            addAll(
+                buildStudioTools(
+                    store = studioStore,
+                    music = studioMusic,
+                    chatImageAssetService = chatImageAssetService,
+                    conversationId = invocationContext.callerConversationId,
+                    assistantId = invocationContext.callerAssistantId,
+                )
+            )
+        }
+
+        if (chatImageAssetService != null &&
+            !invocationContext.callerConversationId.isNullOrBlank() &&
+            !invocationContext.callerAssistantId.isNullOrBlank()
+        ) {
+            add(
+                buildSendImageTool(
+                    assetService = chatImageAssetService,
+                    conversationId = invocationContext.callerConversationId,
+                    assistantId = invocationContext.callerAssistantId,
+                )
+            )
         }
 
         // Write files tool
         add(buildWriteFilesTool(invocationContext.callerConversationId))
+
+        journalWeatherService?.let { addAll(buildWeatherTools(it, json)) }
+        periodRepository?.let { addAll(buildPeriodTools(it)) }
+        dailyCheckinRepository?.let { addAll(buildDailyCheckinTools(it)) }
+
+        memoryImageService?.let { imageService ->
+            val calendarConversation = invocationContext.callerConversationId
+            if (context != null && calendarConversation != null && (!invocationContext.isHeadless || autonomousWake)) {
+                add(buildCalendarNoteTool(context, imageService, calendarConversation, assistant.name.ifBlank { "AI" }))
+            }
+            addAll(
+                buildJournalTools(
+                    service = imageService,
+                    assistant = assistant,
+                    callerConversationId = invocationContext.callerConversationId,
+                    modelCanSeeImages = invocationContext.modelCanSeeImages,
+                    conversationRepository = conversationRepository,
+                    context = context,
+                    healthDbPath = settings.systemToolsSetting.gadgetbridgeDbPath,
+                    dietRepository = dietRepository,
+                    json = json,
+                    chatImageAssetService = chatImageAssetService,
+                )
+            )
+        }
+
+        if (memoryImageService != null && dietRepository != null) {
+            addAll(
+                buildDietTools(
+                    repository = dietRepository,
+                    imageService = memoryImageService,
+                    assistant = assistant,
+                    healthDbPath = settings.systemToolsSetting.gadgetbridgeDbPath,
+                    conversationId = invocationContext.callerConversationId,
+                    recentMessages = recentMessages,
+                )
+            )
+        }
 
         // Memory tools - mutually exclusive by effectiveMemoryMode
         if (assistant.effectiveMemoryMode == MemoryMode.LOCAL_V1) {
@@ -91,6 +179,7 @@ class ToolSurfaceBuilder(
                         embeddingService = memoryEmbeddingService,
                         settings = settings,
                         conversationRepository = conversationRepository,
+                        enableChatHistorySearch = true,
                         json = json,
                     )
                 )
@@ -119,8 +208,6 @@ class ToolSurfaceBuilder(
                     assistant.localTools,
                     invocationContext.copy(
                         callerAssistantName = assistant.name,
-                        userPatAction = settings.displaySetting.userPatAction,
-                        userPatSuffix = settings.displaySetting.userPatSuffix,
                     ),
                 )
             )

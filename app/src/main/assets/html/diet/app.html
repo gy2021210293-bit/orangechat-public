@@ -1,0 +1,279 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600&family=IBM+Plex+Mono:wght@400;500&display=swap"><style>
+:root{--bg:#fcf8f1;--paper:#ffffff;--paper-soft:#fffdfa;--ink:#423648;--ink-secondary:#65586b;--muted:#8c7e92;--line:rgba(126,100,145,.12);--line-strong:rgba(126,100,145,.22);--purple:#7f5b8a;--purple-deep:#664472;--gold:#deb06c;--coral:#cf6550;--card-bg:linear-gradient(145deg,rgba(255,255,255,.96),rgba(255,255,255,.76));--card-shadow:0 8px 24px rgba(92,69,104,.05);--lift-shadow:0 12px 32px rgba(92,69,104,.10);--header-bg:rgba(252,248,241,.92)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;font-size:13px;line-height:1.5;padding:16px 16px 36px;padding-bottom:96px}
+.head{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:2px 0 14px}
+.headTitleBlock{flex:1;min-width:0}
+.eyebrow{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:10.5px;font-weight:500;letter-spacing:.12em;color:var(--muted);white-space:nowrap}
+.title{font-family:"Noto Serif SC","Songti SC",serif;font-size:24px;font-weight:600;line-height:1.2;margin-top:2px;color:var(--ink);white-space:nowrap}
+.dateNav{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:nowrap}
+.dateValue{display:none!important}
+.dateButton{height:38px;display:flex;align-items:center;gap:6px;padding:0 12px;border:1px solid var(--line-strong);border-radius:12px;background:var(--paper);color:var(--purple);font:13px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;white-space:nowrap;box-shadow:0 2px 6px rgba(92,69,104,.04);cursor:pointer;transition:all .15s ease}
+.dateButton svg{width:16px;height:16px;flex:none}
+.dateButton:active{transform:scale(.97);background:#f7f0f8}
+.iconbtn{width:38px;height:38px;min-width:38px;border:1px solid var(--line-strong);border-radius:12px;background:var(--paper);color:var(--purple);display:grid;place-items:center;padding:0;box-shadow:0 2px 6px rgba(92,69,104,.04);cursor:pointer;transition:all .15s ease;flex-shrink:0}
+.iconbtn svg{width:18px;height:18px}
+.iconbtn:active{transform:scale(.97);background:#f7f0f8}
+h2{font-family:"Noto Serif SC","Songti SC",serif;font-size:16px;font-weight:600;margin:18px 0 10px;color:var(--ink)}
+.dashCard{background:var(--card-bg);border:1px solid rgba(255,255,255,.85);box-shadow:var(--card-shadow);border-radius:18px;padding:14px 16px 12px;margin-top:14px;position:relative;backdrop-filter:blur(8px)}
+.dashCard h2{margin:0 0 4px}
+.cal{position:relative;margin-top:2px;display:flex;align-items:baseline}
+.big{font-size:34px;color:var(--coral);font-weight:600;font-family:"IBM Plex Mono",monospace;letter-spacing:-.02em;line-height:1;margin:0}
+.big small{font-size:14.5px;color:var(--muted);font-weight:400;margin-left:3px}
+.ring{position:absolute;right:0;bottom:0;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--coral) calc(var(--p)*1%),#eee4d7 0);font:11.5px "IBM Plex Mono",monospace;font-weight:600;color:var(--ink);box-shadow:0 2px 8px rgba(207,101,80,.12);flex-shrink:0}
+.ring:before{content:"";position:absolute;inset:4.5px;background:var(--paper);border-radius:50%}
+.ring span{position:relative}
+.nut{margin-top:14px}
+.nutrow{display:grid;grid-template-columns:minmax(72px,auto) minmax(36px,1fr) auto;align-items:center;gap:10px;margin:8px 0}
+.nutlabel{font-size:12.5px;color:var(--ink);white-space:nowrap}
+.nutvalue{font-family:"IBM Plex Mono",sans-serif;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.track{height:7px;background:#eee5d8;border-radius:8px;margin-top:0;overflow:hidden}
+.fill{height:100%;border-radius:8px;transition:width .4s cubic-bezier(.22,.9,.25,1)}
+.caption{font-size:11px;color:var(--muted);margin-top:9px}
+.foodTools{display:flex;gap:6px;margin:6px 0 14px}
+.toolPillBtn{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border-radius:14px;border:1px solid var(--line-strong);background:var(--paper);color:var(--purple);font:11.5px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;box-shadow:0 1px 4px rgba(92,69,104,.03);cursor:pointer;transition:all .15s ease}
+.toolPillBtn:active{transform:scale(.96);background:#f7f0f8}
+.toolPillBtn svg{width:12px;height:12px;stroke-width:1.8;flex-shrink:0}
+.meals{display:flex;flex-direction:column;gap:12px}
+.mealCard{background:var(--card-bg);border:1px solid rgba(255,255,255,.95);border-radius:18px;padding:12px 14px;box-shadow:0 4px 16px rgba(92,69,104,.06);display:flex;flex-direction:column;gap:9px;cursor:pointer;transition:transform .12s ease;user-select:none}
+.mealCard:active{transform:scale(.99)}
+.mcHead{display:flex;flex-direction:column;gap:3px}
+.mcMetaRow{display:flex;justify-content:space-between;align-items:center}
+.mcMetaLeft{display:flex;align-items:center;gap:6px}
+.mcTag{font-family:"IBM Plex Mono",monospace;font-size:10px;font-weight:600;padding:2px 6px;border-radius:5px}
+.tag-lunch{background:rgba(207,101,80,.12);color:#cf6550}
+.tag-dinner{background:rgba(127,91,138,.12);color:#7f5b8a}
+.tag-breakfast{background:rgba(222,176,108,.18);color:#8e6727}
+.tag-snack{background:rgba(91,140,110,.14);color:#437053}
+.mcTime{font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--muted)}
+.mcPlace{font-size:10.5px;color:var(--muted);display:inline-flex;align-items:center;gap:3px;margin-left:2px}
+.mcPlace svg{width:10px;height:10px;stroke:var(--purple);opacity:.75}
+.mcCal{font-family:"IBM Plex Mono",monospace;font-size:18px;font-weight:700;color:var(--coral);line-height:1;letter-spacing:-.02em}
+.mcCal small{font-size:10.5px;font-weight:400;color:var(--muted);margin-left:1.5px}
+.mcTitle{font-family:"Noto Serif SC","Songti SC",serif;font-size:14.5px;font-weight:700;color:var(--ink);line-height:1.34;margin-top:1px;word-break:break-word}
+.mcMiddle{display:flex;gap:11px;align-items:stretch}
+.mcPhoto{flex:1.55;height:136px;aspect-ratio:4/3;border-radius:12px;overflow:hidden;background:#f5eee5;border:1px solid rgba(126,100,145,.12);box-shadow:0 2px 7px rgba(66,54,72,.06);flex-shrink:0}
+.mcPhoto img{width:100%;height:100%;object-fit:cover;display:block}
+.mcNutCol{flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:5px}
+.mcNutRowItem{background:rgba(252,248,241,.85);border:1px solid rgba(126,100,145,.08);border-radius:7px;padding:4px 7px;display:flex;align-items:center;justify-content:space-between;flex:1}
+.mcNutRowItem span{font-size:11px;color:var(--ink-secondary);display:inline-flex;align-items:center;gap:3px}
+.mcNutRowItem b{font-family:"IBM Plex Mono",monospace;font-size:11px;font-weight:600;color:var(--ink)}
+.mcNutRowFull{display:flex;justify-content:space-around;align-items:center;background:rgba(252,248,241,.85);border:1px solid rgba(126,100,145,.08);border-radius:8px;padding:6px 10px}
+.mcNutItem{display:inline-flex;align-items:center;gap:3px}
+.mcNutItem span{font-size:11px;color:var(--ink-secondary)}
+.mcNutItem b{font-family:"IBM Plex Mono",monospace;font-size:11px;font-weight:600;color:var(--ink)}
+.mcTipBar{background:#fffcf7;border:1px dashed rgba(222,176,108,.48);border-radius:8px;padding:6px 9px;display:flex;gap:6px;align-items:flex-start;font-size:11px;line-height:1.45;color:var(--ink-secondary)}
+.mcTipTag{font-family:"IBM Plex Mono",monospace;font-size:8px;font-weight:600;color:#9c6c24;background:rgba(222,176,108,.22);padding:1.5px 3.5px;border-radius:3px;flex-shrink:0;text-transform:uppercase;margin-top:1px}
+.mcTipText{flex:1;word-break:break-word}
+.stars{color:var(--gold);letter-spacing:1px}
+.entryActions{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));background:linear-gradient(180deg,rgba(252,248,241,0) 0%,rgba(252,248,241,.94) 28%,var(--bg) 100%);backdrop-filter:blur(8px);box-sizing:border-box}
+.btn{height:48px;border-radius:18px;font-size:14.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;font-family:inherit;transition:transform .18s ease,box-shadow .18s ease;border:none}
+.btn:active{transform:scale(.97)}
+.entryActions .btn{flex:1;min-width:0;width:auto;margin:0;padding:0 8px;white-space:nowrap}
+.entryActions .btn:not(.subbtn){background:#84689E;color:#FFF2D6;box-shadow:0 4px 18px rgba(132,104,158,.3)}
+.entryActions .btn:not(.subbtn):active{background:#73578d}
+.entryActions .btn.subbtn{background:rgba(255,255,255,.82);color:var(--ink);border:1px solid var(--line);box-shadow:0 4px 14px rgba(92,69,104,.06);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+.entryActions .btn.subbtn:active{background:rgba(247,240,248,.95)}
+.panel .btn{width:100%;background:#84689E;color:#FFF2D6;box-shadow:0 4px 18px rgba(132,104,158,.25)}
+.panel .subbtn{background:var(--paper);color:var(--purple);border:1px solid var(--line-strong);box-shadow:0 2px 8px rgba(92,69,104,.04)}
+.panel .subbtn:active{background:#f7f0f8}
+.panel{display:none;position:fixed;inset:0;background:var(--bg);overflow:auto;padding:0 18px 36px;z-index:20}
+.panel.show{display:block}
+.panelTop{position:sticky;top:0;z-index:6;display:flex;justify-content:flex-end;align-items:center;min-height:46px;margin:0 -18px 12px;padding:8px 18px;background:var(--header-bg);border-bottom:1px solid var(--line);backdrop-filter:blur(10px)}
+.close{border:0;background:none;color:var(--purple);font-size:14px;font-weight:500;cursor:pointer;padding:4px 6px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.field{display:flex;flex-direction:column;gap:5px;margin:10px 0;font-size:12px;color:var(--muted)}
+.fieldLabel{font-size:12px;color:var(--muted)}
+input,select,textarea{font:14px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--paper-soft);border:1px solid var(--line-strong);border-radius:12px;padding:10px 12px;width:100%;transition:border-color .15s,box-shadow .15s}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--purple);box-shadow:0 0 0 3px rgba(127,91,138,.12)}
+textarea{min-height:65px}
+.aiHint{font-size:12px;line-height:1.6;color:var(--muted)}
+.photoActionRow{display:flex;gap:10px;margin-top:6px}
+.photoBtn{flex:1;display:flex;align-items:center;justify-content:center;gap:7px;height:42px;border-radius:12px;border:1px solid var(--line-strong);background:var(--paper);color:var(--purple);font-family:inherit;font-size:13px;font-weight:500;cursor:pointer;padding:0 10px;box-shadow:0 2px 6px rgba(92,69,104,.03);transition:all .15s ease}
+.photoBtn:active{transform:scale(.98);background:#f7f0f8}
+.photoBtn.primaryPhotoBtn{background:linear-gradient(135deg,var(--purple) 0%,var(--purple-deep) 100%);color:#fffdf5;border-color:var(--purple);box-shadow:0 3px 10px rgba(118,89,140,.22)}
+.photoBtn.primaryPhotoBtn:active{background:var(--purple-deep)}
+.photoBtnIcon{width:18px;height:18px;flex-shrink:0}
+.visuallyHidden{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;border:0!important;opacity:0!important;pointer-events:none!important}
+.aiPhotos,.images{display:flex;gap:8px;overflow-x:auto;margin:8px 0}
+.photoThumb{position:relative;width:74px;height:74px;flex:none;border-radius:10px;overflow:hidden;background:#eee7dd;border:1px solid var(--line-strong);box-shadow:0 1px 4px rgba(41,36,49,.06)}
+.photoThumb img{width:100%;height:100%;object-fit:cover;display:block}
+.photoRemoveBtn{position:absolute;top:4px;right:4px;width:20px;height:20px;border-radius:50%;background:rgba(41,36,49,.72);color:#fff;border:0;padding:0;display:grid;place-items:center;cursor:pointer}
+.photoRemoveBtn:active{background:rgba(207,101,80,.9)}
+.photoRemoveBtn svg{width:11px;height:11px}
+.ref{display:flex;gap:8px;overflow:auto}
+.ref img{width:60px;height:60px;object-fit:cover;border-radius:8px;opacity:.72;border:1px solid var(--line)}
+.ref img.selected{outline:2.5px solid var(--purple);opacity:1}
+.foodItems{display:grid;gap:8px}
+.foodItem{display:flex;gap:7px;align-items:center}
+.foodItem input:first-child{flex:2;min-width:0}
+.foodItem input:nth-child(2){flex:1;min-width:0}
+.foodItem button,.request button{border:1px solid var(--line-strong);background:var(--paper);color:var(--purple);border-radius:10px;padding:8px 12px;white-space:nowrap}
+.requestList{margin-top:14px}
+.request{padding:10px 0;border-top:1px solid var(--line);font-size:12px;line-height:1.5}
+.request strong{font-weight:600;color:var(--purple)}
+.request .error{color:var(--coral)}
+.finderResults{margin-top:14px}
+.finderRow{padding:12px 14px;margin-bottom:8px;background:var(--paper);border-radius:14px;border:1px solid rgba(126,100,145,.08);box-shadow:var(--card-shadow);cursor:pointer;transition:transform .12s}
+.finderRow:active{transform:scale(.985)}
+.finderMain{display:flex;justify-content:space-between;gap:10px;font-size:14px}
+.finderMeta{margin-top:4px;font:11px -apple-system,sans-serif;color:var(--muted)}
+.finderEmpty{padding:16px 0;font:12px sans-serif;color:var(--muted)}
+.calendarBackdrop{display:none;position:fixed;inset:0;z-index:30;align-items:center;justify-content:center;padding:24px;background:rgba(41,36,49,.28);backdrop-filter:blur(4px)}
+.calendarBackdrop.show{display:flex}
+.calendarCard{width:min(340px,100%);padding:18px 16px 14px;border:1px solid rgba(255,255,255,.8);border-radius:20px;background:var(--card-bg);box-shadow:0 18px 50px rgba(41,36,49,.16);font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.calendarHead{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+.calendarYear{margin-bottom:2px;color:var(--muted);font-size:11px;letter-spacing:.04em}
+.calendarHead strong{color:var(--ink);font-family:"Noto Serif SC","Songti SC",serif;font-size:20px}
+.calendarNav{display:flex;gap:5px}
+.calendarNav button{width:32px;height:32px;border:1px solid var(--line-strong);border-radius:10px;background:var(--paper);color:var(--purple);font-size:18px;line-height:1}
+.calendarNav button:last-child{margin-left:2px;font-size:17px}
+.calendarWeekdays,.calendarDays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center}
+.calendarWeekdays{margin-bottom:6px;color:var(--muted);font-size:11px}
+.calendarDays{row-gap:4px}
+.calendarDay{justify-self:center;width:34px;height:34px;border:0;border-radius:50%;background:transparent;color:var(--ink);font:13px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer}
+.calendarDay.otherMonth{color:#c4bcc8}
+.calendarDay.today{outline:1.5px solid var(--purple);outline-offset:-1px}
+.calendarDay.selected{background:var(--purple);color:#fffdf5;font-weight:600;outline:0}
+.calendarFoot{display:flex;align-items:center;justify-content:space-between;margin-top:14px;padding-top:10px;border-top:1px solid var(--line);color:var(--muted);font-size:11px}
+.calendarToday{border:0;background:transparent;color:var(--purple);font:12px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:4px 0;cursor:pointer}
+</style></head><body>
+<header class="head"><div class="headTitleBlock"><div class="eyebrow">餐食与营养</div><div class="title">食记</div></div><div class="dateNav"><input id="date" type="date" aria-label="食记日期" class="dateValue"><button class="dateButton" type="button" onclick="openCalendar()" aria-label="选择食记日期"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M7.5 3v4M16.5 3v4M3.5 9.5h17"/></svg><span id="dateLabel"></span></button><button class="iconbtn" aria-label="个人资料与目标" title="个人资料与目标" onclick="showProfile()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="var(--paper)"/><circle cx="16" cy="17" r="2" fill="var(--paper)"/></svg></button></div></header>
+<div id="calendarDialog" class="calendarBackdrop" onclick="if(event.target===this)closeCalendar()" aria-hidden="true"><section class="calendarCard" role="dialog" aria-modal="true" aria-labelledby="calendarMonth"><div class="calendarHead"><div><div class="calendarYear" id="calendarYear"></div><strong id="calendarMonth"></strong></div><div class="calendarNav"><button type="button" onclick="shiftCalendar(-1)" aria-label="上个月">‹</button><button type="button" onclick="shiftCalendar(1)" aria-label="下个月">›</button><button type="button" onclick="closeCalendar()" aria-label="关闭日历">×</button></div></div><div class="calendarWeekdays"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div><div id="calendarDays" class="calendarDays"></div><div class="calendarFoot"><button type="button" class="calendarToday" onclick="selectToday()">回到今天</button><span id="calendarSelected"></span></div></section></div>
+<section class="dashCard"><h2>今日摄入</h2><div class="cal"><div><span id="cal" class="big">0</span><small> / <span id="target">—</span> kcal</small></div><div id="ring" class="ring" style="--p:0"><span id="pct">—</span></div></div><div id="nut" class="nut"></div><div class="caption" id="hint">目标根据个人资料与手环活动估算</div></section>
+<section><h2>今天的餐食</h2><div class="foodTools"><button type="button" class="toolPillBtn" onclick="openRecommendations()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg><span>随机推荐</span></button><button type="button" class="toolPillBtn" onclick="openHistorySearch()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><span>搜索吃过的餐</span></button></div><div id="meals" class="meals"></div><div class="entryActions"><button class="btn" onclick="openForm()">＋ 记一餐</button><button class="btn subbtn" onclick="openAiForm()">让 AI 记一餐</button></div><div id="requestList" class="requestList"></div></section>
+<div id="finder" class="panel"><div class="panelTop"><button class="close" onclick="closeFinder()">关闭</button></div><h2 id="finderTitle">随机推荐</h2><div id="recommendTools"><p class="aiHint">只从 4 星及以上的餐食中随机挑选。</p><button class="btn" onclick="refreshRecommendations()">再换一组</button></div><div id="searchTools" style="display:none"><label class="field">搜索餐名、食物、餐馆或备注<input id="historyQuery" placeholder="输入关键词"></label><button class="btn" onclick="searchFoodHistory()">搜索</button></div><div id="finderResults" class="finderResults"></div></div>
+<div id="aiForm" class="panel"><div class="panelTop"><button class="close" onclick="closeAiForm()">关闭</button></div><h2>让 AI 记一餐</h2><p class="aiHint">上传餐食照片，或引用今天聊天、手账中的图片。也可以用文字补充餐次和份量。提交后即使离开页面，处理状态也会保留。</p><div class="field"><span class="fieldLabel">餐食照片</span><div class="photoActionRow"><button type="button" class="photoBtn primaryPhotoBtn" onclick="takePhotoForAi()"><svg class="photoBtnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg><span>拍照上传</span></button><button type="button" class="photoBtn" onclick="pickGalleryForAi()"><svg class="photoBtnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg><span>相册选择</span></button><input id="aiUpload" class="visuallyHidden" type="file" accept="image/*" multiple></div></div><div id="aiChosen" class="aiPhotos"></div><p class="caption">引用今天已有的聊天或手账图片</p><div id="aiRefs" class="ref"></div><label class="field">补充描述（可选）<textarea id="aiDescription" placeholder="例如：午餐，两人份中的一半"></textarea></label><button id="aiSubmit" class="btn" onclick="askAiRecord()">让 AI 分析并记录</button><div id="aiStatus" class="aiHint" role="status"></div></div>
+<div id="form" class="panel"><div class="panelTop"><button class="close" onclick="closeForm()">关闭</button></div><h2>记录一餐</h2><label class="field">餐次<select id="meal"><option value="breakfast">早餐</option><option value="lunch">午餐</option><option value="dinner">晚餐</option><option value="snack">加餐</option></select></label><label class="field">餐食名称<input id="food" placeholder="例如：鸡胸肉杂粮饭"></label><label class="field">餐食分项（可选）<div id="foodItems" class="foodItems"></div></label><button class="btn subbtn" type="button" onclick="addFoodItem()">＋ 添加食物</button><div class="grid"><label class="field">热量 kcal<input id="calories" type="number" inputmode="decimal"></label><label class="field">蛋白质 g<input id="protein" type="number" inputmode="decimal"></label><label class="field">碳水 g<input id="carbs" type="number" inputmode="decimal"></label><label class="field">脂肪 g<input id="fat" type="number" inputmode="decimal"></label><label class="field">膳食纤维 g<input id="fiber" type="number" inputmode="decimal"></label><label class="field">评分 1–5<input id="rating" type="number" min="1" max="5" step="1"></label></div><label class="field">餐馆 / 地点<input id="restaurant"></label><label class="field">备注<textarea id="note"></textarea></label><div class="field"><span class="fieldLabel">餐食图片</span><div class="photoActionRow"><button type="button" class="photoBtn primaryPhotoBtn" onclick="takePhotoForRecord()"><svg class="photoBtnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg><span>拍照上传</span></button><button type="button" class="photoBtn" onclick="pickGalleryForRecord()"><svg class="photoBtnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/> </svg><span>相册选择</span></button><input id="upload" class="visuallyHidden" type="file" accept="image/*" multiple></div></div><div id="chosen" class="images"></div><p class="caption">引用今天已有的聊天或手账图片</p><div id="refs" class="ref"></div><button class="btn" onclick="saveRecord()">保存餐食</button><button id="deleteBtn" class="btn subbtn" style="display:none" onclick="deleteRecord()">删除这条餐食</button></div>
+<div id="profile" class="panel"><div class="panelTop"><button class="close" onclick="document.getElementById('profile').classList.remove('show')">关闭</button></div><h2>个人资料与目标</h2><div class="grid"><label class="field">生效日期<input id="effective" type="date"></label><label class="field">年龄<input id="age" type="number"></label><label class="field">身高 cm<input id="height" type="number"></label><label class="field">体重 kg<input id="weight" type="number"></label><label class="field">脂肪供能比例<input id="fat_ratio" type="number" step=".01"></label></div><button class="btn" onclick="saveProfile()">保存资料</button></div>
+<script>
+const $=id=>document.getElementById(id), invoke=(method,data={})=>new Promise((resolve,reject)=>{const id='c'+Math.random().toString(36).slice(2);window.__dietCallbacks[id]={resolve,reject};OrangeDiet.invoke(method,JSON.stringify(data),id)});window.__dietResolve=(id,result,error)=>{const c=window.__dietCallbacks[id];if(!c)return;delete window.__dietCallbacks[id];error?c.reject(new Error(error)):c.resolve(JSON.parse(result||'null'))};window.__dietCallbacks={};let ids=[],refs=[],editing=null,snap=null,displayedDate=null,loadGeneration=0,formState={staged:new Set(),pending:new Set()},pickerState=null,aiIds=[],aiRefs=[],aiState={staged:new Set(),pending:new Set(),submitting:false},aiPickerState=null,activeRequestIds=new Set();
+const fields=[['蛋白质','🥚','protein','#e07a5f'],['碳水','🍚','carbs','#dca048'],['脂肪','🥑','fat','#5b8c6e'],['纤维','🥬','fiber','#54909a']];
+function mealName(k){return {breakfast:'早餐',lunch:'午餐',dinner:'晚餐',snack:'加餐'}[k]||'餐食'}
+function progress(n,t){return t?Math.min(100,Math.max(0,n/t*100)):0}
+function mealTime(value){const date=new Date(value);if(Number.isNaN(date.getTime()))return String(value||'').slice(11,16);return `${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`}
+async function load(){
+  const date=$('date').value, generation=++loadGeneration;
+  let next;
+  try{next=await invoke('snapshot',{date})}catch(e){if(generation===loadGeneration)alert('读取食记失败：'+e.message);return}
+  if(generation!==loadGeneration||date!==$('date').value)return;
+  snap=next;displayedDate=date;
+  const totals=snap.totals||{},targets=snap.targets||{};
+  $('cal').textContent=Math.round(totals.calories||0).toLocaleString();
+  $('target').textContent=targets.calories?Math.round(targets.calories).toLocaleString():'—';
+  const p=snap.progress==null?0:Number(snap.progress);
+  $('ring').style.setProperty('--p',Math.min(100,Math.max(0,p)));
+  $('pct').textContent=snap.progress==null?'—':Math.round(p)+'%';
+  $('hint').textContent=targets.status==='no_profile'?'先设置个人资料以计算目标':targets.status==='estimated_activity'?'暂缺手环活动热量，按久坐活动量暂估':'目标根据个人资料与手环活动估算';
+  $('nut').innerHTML=fields.map(([label,emoji,key,color])=>{const n=Number(totals[key]||0),t=targets[key];return `<div class="nutrow"><span class="nutlabel">${emoji} ${label}</span><div class="track"><div class="fill" style="width:${progress(n,t)}%;background:${color}"></div></div><span class="nutvalue">${n} / ${t??'—'} g</span></div>`}).join('');
+  const typeMap={breakfast:'tag-breakfast',lunch:'tag-lunch',dinner:'tag-dinner',snack:'tag-snack'};
+  const records=snap.records||[];
+  $('meals').innerHTML=records.length?records.map(r=>{
+    const stars=Math.min(5,Math.max(0,Math.trunc(Number(r.rating)||0)));
+    const hasImg=r.image_ids&&r.image_ids.length>0;
+    const typeCls=typeMap[r.meal_type]||'tag-lunch';
+    const middleHtml=hasImg
+      ? `<div class="mcMiddle"><div class="mcPhoto"><img src="${url(r.image_ids[0])}" alt="${esc(r.food_name||'餐食')}"></div><div class="mcNutCol">${fields.map(([l,e,k])=>`<div class="mcNutRowItem"><span>${e} ${l}</span><b>${Number(r[k])||0}g</b></div>`).join('')}</div></div>`
+      : `<div class="mcNutRowFull">${fields.map(([l,e,k])=>`<div class="mcNutItem"><span>${e} ${l}</span><b>${Number(r[k])||0}g</b></div>`).join('')}</div>`;
+    const tipHtml=r.note&&r.note.trim()?`<div class="mcTipBar"><span class="mcTipTag">tips</span><div class="mcTipText">${esc(r.note.trim())}</div></div>`:'';
+    const placeHtml=r.restaurant&&r.restaurant.trim()
+      ? `<span class="mcPlace"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2a8 8 0 0 0-8 8c0 5.25 8 12 8 12s8-6.75 8-12a8 8 0 0 0-8-8z" stroke-width="1.8"/><circle cx="12" cy="10" r="3" stroke-width="1.8"/></svg>${esc(r.restaurant.trim())}</span>`
+      : (stars?`<span class="stars" style="font-size:9.5px;color:var(--gold);letter-spacing:.5px">${'★'.repeat(stars)}</span>`:'');
+    return `<article class="mealCard" onclick="editRecord('${r.id}')"><div class="mcHead"><div class="mcMetaRow"><div class="mcMetaLeft"><span class="mcTag ${typeCls}">${mealName(r.meal_type)}</span><span class="mcTime">${mealTime(r.created_at)}</span>${placeHtml}</div><div class="mcCal">${Math.round(r.calories||0)}<small>kcal</small></div></div><div class="mcTitle">${esc(r.food_name||'餐食')}</div></div>${middleHtml}${tipHtml}</article>`;
+  }).join(''):'<div class="caption" style="padding:24px 0;text-align:center">这一天还没有餐食记录</div>';
+  await loadAiRequests(date);
+}
+let calendarCursor=new Date();
+function parseLocalDate(value){const [y,m,d]=value.split('-').map(Number);return new Date(y,m-1,d)}
+function localDateValue(date){return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')}
+function updateDateLabel(){const d=parseLocalDate($('date').value);$('dateLabel').textContent=`${d.getMonth()+1}月${d.getDate()}日 · ${['周日','周一','周二','周三','周四','周五','周六'][d.getDay()]}`}
+function openCalendar(){calendarCursor=parseLocalDate($('date').value);renderCalendar();$('calendarDialog').classList.add('show');$('calendarDialog').setAttribute('aria-hidden','false')}
+function closeCalendar(){$('calendarDialog').classList.remove('show');$('calendarDialog').setAttribute('aria-hidden','true')}
+function shiftCalendar(delta){calendarCursor=new Date(calendarCursor.getFullYear(),calendarCursor.getMonth()+delta,1);renderCalendar()}
+function selectCalendarDate(value){$('date').value=value;$('date').dispatchEvent(new Event('change'));closeCalendar()}
+function selectToday(){selectCalendarDate(localDateValue(new Date()))}
+function renderCalendar(){const year=calendarCursor.getFullYear(),month=calendarCursor.getMonth(),selected=$('date').value,today=localDateValue(new Date()),first=new Date(year,month,1),offset=(first.getDay()+6)%7,start=new Date(year,month,1-offset);$('calendarYear').textContent=`${year}年`;$('calendarMonth').textContent=`${month+1}月`;$('calendarSelected').textContent=`已选 ${parseLocalDate(selected).getMonth()+1}月${parseLocalDate(selected).getDate()}日`;$('calendarDays').innerHTML=Array.from({length:42},(_,i)=>{const d=new Date(start.getFullYear(),start.getMonth(),start.getDate()+i),value=localDateValue(d),classes=['calendarDay'];if(d.getMonth()!==month)classes.push('otherMonth');if(value===today)classes.push('today');if(value===selected)classes.push('selected');return `<button type="button" class="${classes.join(' ')}" aria-label="${value}" aria-pressed="${value===selected}" onclick="selectCalendarDate('${value}')">${d.getDate()}</button>`}).join('')}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('calendarDialog').classList.contains('show'))closeCalendar()});
+function url(id){return 'https://diet.local/_blob/'+id}function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function closeFinder(){$('finder').classList.remove('show')}
+function openRecommendations(){$('finderTitle').textContent='随机推荐';$('recommendTools').style.display='';$('searchTools').style.display='none';$('finderResults').innerHTML='<div class="finderEmpty">正在挑选高分餐食…</div>';$('finder').classList.add('show');refreshRecommendations()}
+async function refreshRecommendations(){try{const rows=await invoke('recommend');renderFinderRows(rows,false)}catch(e){$('finderResults').innerHTML=`<div class="finderEmpty">推荐读取失败：${esc(e.message)}</div>`}}
+function openHistorySearch(){$('finderTitle').textContent='搜索吃过的餐';$('recommendTools').style.display='none';$('searchTools').style.display='';$('finderResults').innerHTML='';$('historyQuery').value='';$('finder').classList.add('show');setTimeout(()=>$('historyQuery').focus(),100)}
+async function searchFoodHistory(){const query=$('historyQuery').value.trim();if(!query){$('finderResults').innerHTML='<div class="finderEmpty">请输入餐名或关键词</div>';return}$('finderResults').innerHTML='<div class="finderEmpty">正在搜索…</div>';try{const rows=await invoke('searchHistory',{query});renderFinderRows(rows,true)}catch(e){$('finderResults').innerHTML=`<div class="finderEmpty">搜索失败：${esc(e.message)}</div>`}}
+function renderFinderRows(rows,history){if(!rows.length){$('finderResults').innerHTML='<div class="finderEmpty">没有找到符合条件的餐食</div>';return}$('finderResults').innerHTML=rows.map(item=>{const r=history?item.record:item,day=history?item.date:(r.date||'');const stars='★'.repeat(Math.max(0,Math.min(5,Number(r.rating)||0)));return `<div class="finderRow" onclick="openFoodDate('${day}')"><div class="finderMain"><strong>${esc(r.food_name||'餐食')}</strong><span class="stars">${stars||'—'}</span></div><div class="finderMeta">${esc(day)} · ${Math.round(Number(r.calories)||0)} kcal${r.restaurant?' · '+esc(r.restaurant):''}</div></div>`}).join('')}
+function openFoodDate(day){closeFinder();if(!/^\d{4}-\d{2}-\d{2}$/.test(day))return;if($('date').value===day){$('meals').scrollIntoView({behavior:'smooth',block:'start'});return}$('date').value=day;$('date').dispatchEvent(new Event('change'))}
+function openAiForm(){aiState={staged:new Set(),pending:new Set(),submitting:false};aiIds=[];aiRefs=[];$('aiChosen').innerHTML='';$('aiStatus').textContent='';$('aiForm').classList.add('show');loadAiRefs()}
+function closeAiForm(){const state=aiState;if(state.submitting)return;aiState={staged:new Set(),pending:new Set(),submitting:false};aiPickerState=null;$('aiForm').classList.remove('show');for(const id of state.staged)invoke('discard',{id}).catch(()=>{})}
+async function loadAiRefs(){const date=$('date').value;try{const x=await invoke('sources',{date});if(date!==$('date').value||!$('aiForm').classList.contains('show'))return;$('aiRefs').innerHTML=(x.photos||[]).map(p=>`<img src="${url(p.id)}" data-id="${p.id}" onclick="toggleAiRef(this)">`).join('')||'<span class="caption">暂无可引用图片</span>'}catch(e){$('aiStatus').textContent='读取可引用图片失败：'+e.message}}
+function toggleAiRef(el){const id=el.dataset.id;if(aiRefs.includes(id)){aiRefs=aiRefs.filter(x=>x!==id);el.classList.remove('selected')}else{aiRefs.push(id);el.classList.add('selected')}}
+function pickGalleryForAi(){aiPickerState=aiState;$('aiUpload').click()}
+async function takePhotoForAi(){
+  const state=aiState;if(!state||!$('aiForm').classList.contains('show'))return;
+  if(aiIds.length+aiRefs.length>=6){$('aiStatus').textContent='最多选择 6 张图片';return}
+  const task=(async()=>{
+    $('aiStatus').textContent='正在启动相机…';
+    const x=await invoke('takePhoto');
+    if(!x||x.canceled){if(state===aiState)$('aiStatus').textContent='';return}
+    const id=x.id;if(!id)throw new Error('未能获取照片');
+    if(state!==aiState||!$('aiForm').classList.contains('show')){await invoke('discard',{id}).catch(()=>{});return}
+    state.staged.add(id);aiIds.push(id);renderAiChosen();if(state===aiState)$('aiStatus').textContent=''
+  })();
+  state.pending.add(task);try{await task}catch(error){if(state===aiState)$('aiStatus').textContent='拍照失败：'+error.message}finally{state.pending.delete(task)}
+}
+$('aiUpload').addEventListener('click',()=>{aiPickerState=aiState});
+$('aiUpload').addEventListener('change',async e=>{const state=aiPickerState;aiPickerState=null;const files=[...e.target.files];e.target.value='';if(!state||state!==aiState||!$('aiForm').classList.contains('show'))return;const task=(async()=>{for(const file of files){if(state!==aiState||!$('aiForm').classList.contains('show'))return;const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('读取图片失败'));reader.readAsDataURL(file)});const x=await invoke('upload',{base64:data}),id=x?.id;if(!id)throw new Error('图片上传未返回 ID');if(state!==aiState||!$('aiForm').classList.contains('show')){await invoke('discard',{id}).catch(()=>{});return}state.staged.add(id);aiIds.push(id);renderAiChosen()}})();state.pending.add(task);try{await task}catch(error){if(state===aiState)$('aiStatus').textContent='图片上传失败：'+error.message}finally{state.pending.delete(task)}});
+function renderAiChosen(){$('aiChosen').innerHTML=aiIds.map(id=>`<div class="photoThumb"><img src="${url(id)}" alt="餐食照片"><button type="button" class="photoRemoveBtn" onclick="removeAiImage('${id}')" title="删除图片" aria-label="删除图片"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></div>`).join('')}
+async function removeAiImage(id){aiIds=aiIds.filter(x=>x!==id);aiState.staged.delete(id);renderAiChosen();await invoke('discard',{id}).catch(()=>{})}
+async function askAiRecord(){const date=displayedDate,state=aiState;if(state.submitting)return;if(!date||date!==$('date').value){$('aiStatus').textContent='日期正在切换，请稍后再试';return}state.submitting=true;$('aiSubmit').disabled=true;$('aiStatus').textContent='正在提交照片与记录请求…';try{while(state.pending.size)await Promise.all([...state.pending]);const description=$('aiDescription').value.trim(),imageIds=[...new Set([...aiIds,...aiRefs])];if(!description&&!imageIds.length){$('aiStatus').textContent='请上传照片或描述这餐';return}if(imageIds.length>6){$('aiStatus').textContent='最多选择 6 张图片';return}await invoke('askAi',{date,description,image_ids:imageIds});state.staged.clear();$('aiDescription').value='';state.submitting=false;closeAiForm();await loadAiRequests(date)}catch(e){$('aiStatus').textContent='提交失败：'+e.message}finally{state.submitting=false;$('aiSubmit').disabled=false}}
+async function loadAiRequests(date){try{const rows=await invoke('aiRequests',{date});if(date!==$('date').value)return;const active=new Set(rows.filter(r=>r.status==='queued'||r.status==='processing').map(r=>r.id));const newlyDone=rows.some(r=>r.status==='done'&&activeRequestIds.has(r.id));activeRequestIds=active;$('requestList').innerHTML=rows.map(r=>`<div class="request"><strong>${r.status==='done'?'已记录':r.status==='failed'?'记录失败':r.status==='processing'?'AI 正在分析':'等待 AI 处理'}</strong> · ${esc((r.description||'图片餐食').slice(0,48))}${r.status==='failed'?`<div class="error">${esc(r.error||'处理失败')} <button onclick="retryAi('${r.id}')">重试</button></div>`:''}</div>`).join('');if(newlyDone)load()}catch(e){if(date===$('date').value)$('requestList').textContent='读取 AI 记录状态失败：'+e.message}}
+async function retryAi(id){try{await invoke('retryAi',{id});await loadAiRequests($('date').value)}catch(e){alert('重试失败：'+e.message)}}
+function openForm(){formState={staged:new Set(),pending:new Set(),saving:false};pickerState=null;editing=null;ids=[];refs=[];clearForm();$('deleteBtn').style.display='none';$('form').classList.add('show');loadRefs()}
+function closeForm(){const state=formState;if(state.saving)return;formState={staged:new Set(),pending:new Set(),saving:false};pickerState=null;const staged=[...state.staged];state.staged.clear();ids=[];refs=[];editing=null;$('form').classList.remove('show');staged.forEach(id=>invoke('discard',{id}).catch(()=>{}))}
+function clearForm(){['food','calories','protein','carbs','fat','fiber','rating','restaurant','note'].forEach(x=>$(x).value='');$('foodItems').innerHTML='';renderChosen()}
+function addFoodItem(item={}){const row=document.createElement('div');row.className='foodItem';row._extra=item&&typeof item==='object'?item:{};const name=document.createElement('input'),amount=document.createElement('input'),remove=document.createElement('button');name.placeholder='食物名称';amount.placeholder='份量，如 150 g';name.value=typeof item==='string'?item:item.name||'';amount.value=typeof item==='object'?item.amount||'':'';remove.textContent='删除';remove.type='button';remove.onclick=()=>row.remove();row.append(name,amount,remove);$('foodItems').append(row)}
+function readFoodItems(){return [...$('foodItems').children].map(row=>({...row._extra,name:row.children[0].value.trim(),amount:row.children[1].value.trim()})).filter(item=>item.name)}
+async function loadRefs(){const date=$('date').value;const x=await invoke('sources',{date});if(date!==$('date').value||!$('form').classList.contains('show'))return;const photos=x.photos||[];$('refs').innerHTML=photos.map(p=>`<img src="${url(p.id)}" data-id="${p.id}" onclick="toggleRef(this)">`).join('')||'<span class="caption">暂无可引用图片</span>'}
+function toggleRef(el){const id=el.dataset.id;if(refs.includes(id)){refs=refs.filter(x=>x!==id);el.classList.remove('selected')}else{refs.push(id);el.classList.add('selected')}}
+function pickGalleryForRecord(){pickerState=formState;$('upload').click()}
+async function takePhotoForRecord(){
+  const state=formState;if(!state||!$('form').classList.contains('show'))return;
+  const task=(async()=>{
+    const x=await invoke('takePhoto');
+    if(!x||x.canceled)return;
+    const id=x.id;if(!id)throw new Error('未能获取照片');
+    if(state!==formState||!$('form').classList.contains('show')){await invoke('discard',{id}).catch(()=>{});return}
+    state.staged.add(id);ids.push(id);renderChosen()
+  })();
+  state.pending.add(task);try{await task}catch(error){if(state===formState&&$('form').classList.contains('show'))alert('拍照失败：'+error.message)}finally{state.pending.delete(task)}
+}
+function renderChosen(){$('chosen').innerHTML=ids.map(id=>`<div class="photoThumb"><img src="${url(id)}" alt="餐食图片"><button type="button" class="photoRemoveBtn" onclick="removeImage('${id}')" title="删除图片" aria-label="删除图片"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></div>`).join('')}
+$('upload').addEventListener('click',()=>{pickerState=formState});
+$('upload').addEventListener('change',async e=>{const state=pickerState;pickerState=null;const files=[...e.target.files];e.target.value='';if(!state||state!==formState||!$('form').classList.contains('show'))return;const task=(async()=>{for(const f of files){if(state!==formState||!$('form').classList.contains('show'))return;const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(new Error('读取图片失败'));r.readAsDataURL(f)});if(state!==formState||!$('form').classList.contains('show'))return;const x=await invoke('upload',{base64:data}),id=x?.id;if(!id)throw new Error('图片上传未返回 ID');if(state!==formState||!$('form').classList.contains('show')){await invoke('discard',{id}).catch(()=>{});continue}state.staged.add(id);ids.push(id);renderChosen()}})();state.pending.add(task);try{await task}catch(error){if(state===formState&&$('form').classList.contains('show'))alert('图片上传失败：'+error.message)}finally{state.pending.delete(task)}});
+async function removeImage(id){ids=ids.filter(x=>x!==id);formState.staged.delete(id);renderChosen();await invoke('discard',{id}).catch(()=>{})}
+async function saveRecord(){
+  const date=displayedDate;
+  if(!date||date!==$('date').value){alert('日期正在切换，请确认页面加载完成后再保存');return}
+  const ratingText=$('rating').value.trim(), rating=ratingText===''?null:Number(ratingText);
+  if(ratingText!==''&&(!Number.isInteger(rating)||rating<1||rating>5)){alert('评分请填写 1 到 5 的整数');$('rating').focus();return}
+  const foodItems=readFoodItems();
+  if(!$('food').value.trim()){alert('请填写餐食名称');return}
+  const state=formState;if(state.saving)return;state.saving=true;$('form').style.pointerEvents='none';
+  try{
+    while(state.pending.size)await Promise.all([...state.pending].map(task=>task.catch(()=>{})));
+    if(state!==formState||!$('form').classList.contains('show'))return;
+    const existing=editing?snap?.records?.find(r=>r.id===editing):null;
+    const obj={id:editing||'',created_at:existing?.created_at,meal_type:$('meal').value,food_name:$('food').value.trim(),food_items:foodItems,calories:+$('calories').value||0,protein:+$('protein').value||0,carbs:+$('carbs').value||0,fat:+$('fat').value||0,fiber:+$('fiber').value||0,rating,restaurant:$('restaurant').value,note:$('note').value,image_ids:[...new Set([...ids,...refs])]};
+    await invoke('save',{date,record:obj});if(state!==formState)return;state.staged.clear();state.saving=false;$('form').style.pointerEvents='';closeForm();await load()
+  }catch(e){state.saving=false;if(state===formState)$('form').style.pointerEvents='';alert('保存失败：'+e.message)}
+}
+async function deleteRecord(){if(!editing||!displayedDate||displayedDate!==$('date').value){alert('日期已变化，请重新打开餐食');return}if(!confirm('删除这条餐食记录？'))return;await invoke('delete',{id:editing,date:displayedDate});closeForm();await load()}
+async function editRecord(id){if(!snap||displayedDate!==$('date').value)return;const r=snap.records.find(x=>x.id===id);if(!r)return;formState={staged:new Set(),pending:new Set(),saving:false};pickerState=null;editing=id;refs=[];clearForm();$('deleteBtn').style.display='block';$('meal').value=r.meal_type||'snack';for(const k of ['food_name','calories','protein','carbs','fat','fiber','rating','restaurant','note'])$(k==='food_name'?'food':k).value=r[k]??'';for(const item of r.food_items||[])addFoodItem(item);ids=[...(r.image_ids||[])];renderChosen();$('form').classList.add('show');loadRefs()}
+async function showProfile(){const x=await invoke('profile');const p=x.profile||{};for(const k of ['age','height','weight','fat_ratio'])$(k).value=p[k]??(k==='fat_ratio' ? 0.28 : '');$('effective').value=p.effective_date||$('date').value;$('profile').classList.add('show')}
+async function saveProfile(){await invoke('saveProfile',{profile:{age:+$('age').value,height:+$('height').value,weight:+$('weight').value,fat_ratio:+$('fat_ratio').value||.28,effective_date:$('effective').value}});$('profile').classList.remove('show');await load()}
+$('date').value=new URLSearchParams(window.location.search).get('date')||'';
+if(!$('date').value)$('date').value=localDateValue(new Date());
+updateDateLabel();$('date').addEventListener('change',()=>{updateDateLabel();displayedDate=null;snap=null;activeRequestIds=new Set();$('meals').innerHTML='<div class="caption" style="padding:16px 0">正在读取…</div>';$('nut').innerHTML='';load()});load();setInterval(()=>{if(document.visibilityState==='visible'&&displayedDate)loadAiRequests(displayedDate)},4000);
+</script></body></html>
+
+
+

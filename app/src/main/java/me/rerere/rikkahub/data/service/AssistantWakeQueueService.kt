@@ -13,16 +13,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.ai.desire.DesireRepository
-import me.rerere.rikkahub.data.ai.desire.DesireScheduler
-import me.rerere.rikkahub.data.ai.desire.db.DesireEventReceiptEntity
+import me.rerere.rikkahub.data.ai.desire.AutonomousWakeScheduler
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import org.koin.android.ext.android.inject
 import java.util.concurrent.atomic.AtomicBoolean
 
 class AssistantWakeQueueService : Service() {
-    private val desireRepository: DesireRepository by inject()
-    private val desireScheduler: DesireScheduler by inject()
+    private val autonomousScheduler: AutonomousWakeScheduler by inject()
     private val settingsStore: SettingsStore by inject()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val draining = AtomicBoolean(false)
@@ -51,6 +48,16 @@ class AssistantWakeQueueService : Service() {
                 val staleIds = claimed.map { it.id }.toSet() - active.map { it.id }.toSet()
                 if (staleIds.isNotEmpty()) {
                     AssistantWakeQueue.complete(this@AssistantWakeQueueService, staleIds)
+                    val staleAssistantIds = claimed.filter { it.id in staleIds }
+                        .map { it.assistantId }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                    staleAssistantIds.forEach { assistantId ->
+                        if (active.none { it.assistantId == assistantId }) {
+                            runCatching { autonomousScheduler.restorePendingPlan(assistantId) }
+                                .onFailure { android.util.Log.w("AssistantWakeQueueService", "Failed to restore pending plan for $assistantId", it) }
+                        }
+                    }
                 }
                 if (active.isEmpty()) {
                     AssistantWakeQueue.complete(this@AssistantWakeQueueService, claimed.map { it.id })
@@ -65,48 +72,38 @@ class AssistantWakeQueueService : Service() {
                         prompt = AssistantWakeQueue.buildCombinedPrompt(active),
                         actionOutput = null,
                         allowAllToolsAndPlugins = active.any { it.allowAllToolsAndPlugins },
-                        waitForExistingGeneration = true,
+                        waitForExistingGeneration = false,
                         requireSpecifiedAssistant = true,
+                        systemNotifications = active.mapNotNull { it.toAiSaySystemNotification() },
                     )
                 }.await()
                 if (result.isFailure) {
                     AssistantWakeQueue.defer(this@AssistantWakeQueueService, claimed.map { it.id })
                     AssistantWakeQueueRecoveryWorker.schedule(this@AssistantWakeQueueService)
+                    claimed.map { it.assistantId }.filter { it.isNotBlank() }.distinct().forEach { assistantId ->
+                        runCatching { autonomousScheduler.restorePendingPlan(assistantId) }
+                            .onFailure { android.util.Log.w("AssistantWakeQueueService", "Failed to restore pending plan after failure", it) }
+                    }
                     break
                 }
                 val report = result.getOrThrow()
-                active.filter { it.source == "desire" }.forEach { request ->
-                    if (report.delivered && report.messageId != null) {
-                        desireRepository.recordSuccessfulActiveSend(
-                            assistantId = request.assistantId,
-                            reason = request.desireReason ?: "unknown",
-                            content = report.replyText,
-                            conversationId = report.conversationId,
-                            messageId = report.messageId,
-                        )
-                        request.desireEventId?.let { eventId ->
-                            desireRepository.insertReceipt(
-                                DesireEventReceiptEntity(
-                                    eventId = eventId,
-                                    assistantId = request.assistantId,
-                                    eventName = "active_send",
-                                    sourceType = "active_send",
-                                    sourceId = report.conversationId,
-                                    createdAt = System.currentTimeMillis(),
-                                    processedAt = System.currentTimeMillis(),
-                                )
-                            )
-                        }
-                    } else {
-                        desireRepository.recordPassCooldown(
-                            assistantId = request.assistantId,
-                            reason = request.desireReason ?: "pass",
-                            cooldownDurationMs = 30 * 60 * 1000L,
-                        )
+                val hasActionSources = claimed.any { it.source in setOf("aisay", "workflow", "plugin") }
+                if (!hasActionSources && !report.delivered && report.replyText.isBlank()) {
+                    AssistantWakeQueue.deferFor(this@AssistantWakeQueueService, claimed.map { it.id }, 15 * 60_000L)
+                    AssistantWakeQueueRecoveryWorker.schedule(this@AssistantWakeQueueService)
+                    claimed.map { it.assistantId }.filter { it.isNotBlank() }.distinct().forEach { assistantId ->
+                        runCatching { autonomousScheduler.restorePendingPlan(assistantId) }
+                            .onFailure { android.util.Log.w("AssistantWakeQueueService", "Failed to restore pending plan after empty report", it) }
                     }
-                    desireScheduler.scheduleNextCheck(request.assistantId)
+                    break
                 }
                 AssistantWakeQueue.complete(this@AssistantWakeQueueService, claimed.map { it.id })
+                active.map { it.assistantId }.filter { it.isNotBlank() }.distinct().forEach { assistantId ->
+                    runCatching {
+                        autonomousScheduler.onWakeQueueFinished(assistantId)
+                    }
+                        .onFailure { android.util.Log.w("AssistantWakeQueueService", "Failed to reschedule autonomous wake", it) }
+                }
             }
         } finally {
             draining.set(false)
@@ -118,21 +115,8 @@ class AssistantWakeQueueService : Service() {
     }
 
     private suspend fun isStillActive(request: AssistantWakeRequest): Boolean {
-        if (request.source != "desire") {
-            return request.assistantId.isBlank() || settingsStore.settingsFlow.value.assistants
-                .any { it.id.toString() == request.assistantId }
-        }
-        if (request.desireEventId?.let { desireRepository.isReceiptExists(it) } == true) return false
-        val assistant = settingsStore.settingsFlow.value.assistants
-            .find { it.id.toString() == request.assistantId } ?: return false
-        if (!me.rerere.rikkahub.data.ai.desire.LegacyDesireFeature.enabled || !assistant.desireSystemEnabled || !assistant.desireActiveSendEnabled) return false
-        val absentHours = desireScheduler.getAbsentHours(request.assistantId)
-        return desireRepository.checkShouldSendActiveMessage(
-            assistantId = request.assistantId,
-            absentHours = absentHours,
-            nowMs = System.currentTimeMillis(),
-            assistant = assistant,
-        ).shouldSend
+        return request.source != "desire" && (request.assistantId.isBlank() || settingsStore.settingsFlow.value.assistants
+            .any { it.id.toString() == request.assistantId })
     }
 
     override fun onDestroy() {

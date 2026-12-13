@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -15,8 +15,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -59,7 +61,6 @@ import me.rerere.ai.util.configureReferHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.mergeCustomBody
-import me.rerere.ai.util.removeElements
 import me.rerere.ai.util.stringSafe
 import me.rerere.ai.util.toHeaders
 import me.rerere.common.http.await
@@ -80,6 +81,30 @@ import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 private const val TAG = "GoogleProvider"
+
+private val unsupportedToolSchemaFields = setOf(
+    "const", "exclusiveMaximum", "exclusiveMinimum", "format", "additionalProperties", "enum", "x-mcp-header"
+)
+
+private fun JsonElement.toGeminiToolSchema(): JsonElement {
+    if (this !is JsonObject) return this
+
+    return buildJsonObject {
+        this@toGeminiToolSchema.forEach { (key, value) ->
+            if (key in unsupportedToolSchemaFields) return@forEach
+            // The keys inside properties are tool argument names, not schema fields.
+            val normalized = when (key) {
+                "properties" -> if (value is JsonObject) {
+                    JsonObject(value.mapValues { (_, schema) -> schema.toGeminiToolSchema() })
+                } else value
+                "items" -> value.toGeminiToolSchema()
+                "anyOf" -> if (value is JsonArray) JsonArray(value.map { it.toGeminiToolSchema() }) else value
+                else -> value
+            }
+            put(key, normalized)
+        }
+    }
+}
 
 class GoogleProvider(private val client: OkHttpClient, context: Context? = null) : Provider<ProviderSetting.Google> {
     private val keyRoulette = if (context != null) KeyRoulette.lru(context) else KeyRoulette.default()
@@ -168,6 +193,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         params: TextGenerationParams,
     ): MessageChunk = withContext(Dispatchers.IO) {
         val requestBody = buildCompletionRequestBody(messages.sanitizeGeneratedImagesForProvider(), params)
+        val requestBodyJson = json.encodeToString(requestBody)
 
         val url = buildUrl(
             providerSetting = providerSetting,
@@ -184,37 +210,40 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 .url(url)
                 .headers(params.customHeaders.toHeaders())
                 .post(
-                    json.encodeToString(requestBody).toRequestBody("application/json".toMediaType())
+                    requestBodyJson.toRequestBody("application/json".toMediaType())
                 )
                 .configureReferHeaders(providerSetting.baseUrl)
                 .build()
         )
 
-        val response = client.newCall(request).await()
-        if (!response.isSuccessful) {
-            throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
-        }
+            val response = client.newCall(request).await()
+            if (!response.isSuccessful) {
+                throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
+            }
 
-        val bodyStr = response.body?.string() ?: ""
-        val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+            val bodyStr = response.body?.string() ?: ""
+            val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
 
-        val candidates = bodyJson["candidates"]!!.jsonArray
+            val usageMetaJson = findUsageMeta(bodyJson)
 
-        val messageChunk = MessageChunk(
-            id = Uuid.random().toString(),
-            model = params.model.modelId,
-            choices = candidates.map { candidate ->
-                UIMessageChoice(
-                    message = parseMessage(candidate.jsonObject),
-                    index = 0,
-                    finishReason = null,
-                    delta = null
-                )
-            },
-            usage = parseUsageMeta(findUsageMeta(bodyJson))
-        )
+            val candidates = bodyJson["candidates"]!!.jsonArray
 
-        messageChunk
+            val messageChunk = MessageChunk(
+                id = Uuid.random().toString(),
+                model = params.model.modelId,
+                choices = candidates.map { candidate ->
+                    UIMessageChoice(
+                        message = parseMessage(candidate.jsonObject),
+                        index = 0,
+                        finishReason = null,
+                        delta = null
+                    )
+                },
+                usage = parseUsageMeta(usageMetaJson)
+            )
+
+            messageChunk
+
     }
 
     override suspend fun streamText(
@@ -223,6 +252,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         params: TextGenerationParams,
     ): Flow<MessageChunk> = callbackFlow {
         val requestBody = buildCompletionRequestBody(messages.sanitizeGeneratedImagesForProvider(), params)
+        val requestBodyJson = json.encodeToString(requestBody)
 
         val url = buildUrl(
             providerSetting = providerSetting,
@@ -239,13 +269,11 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 .url(url)
                 .headers(params.customHeaders.toHeaders())
                 .post(
-                    json.encodeToString(requestBody).toRequestBody("application/json".toMediaType())
+                    requestBodyJson.toRequestBody("application/json".toMediaType())
                 )
                 .configureReferHeaders(providerSetting.baseUrl)
                 .build()
         )
-
-        Log.i(TAG, "streamText: ${json.encodeToString(requestBody)}")
 
         val listener = object : EventSourceListener() {
             override fun onEvent(
@@ -258,6 +286,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
 
                 try {
                     val jsonData = json.parseToJsonElement(data).jsonObject
+
                     val reason =
                         jsonData["promptFeedback"]?.jsonObject?.get("blockReason")?.jsonPrimitiveOrNull?.contentOrNull
                     if (reason != null) {
@@ -267,8 +296,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                         trySend(chunk)
                     }
                 } catch (e: Exception) {
-                    e.printStackTrace()
-                    println("[onEvent] 解析错误: $data")
+                    close(IllegalStateException("Gemini 流式响应解析失败", e))
                 }
             }
 
@@ -278,7 +306,6 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 response: Response?
             ) {
                 var exception = t
-
                 t?.printStackTrace()
                 println("[onFailure] 发生错误: ${t?.message}")
 
@@ -398,12 +425,16 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
 
                     val isGeminiPro =
                         params.model.modelId.contains(Regex("2\\.5.*pro", RegexOption.IGNORE_CASE))
+                    val useThinkingLevel = ModelRegistry.GEMINI_3_SERIES.match(params.model.modelId) ||
+                        ModelRegistry.GEMINI_4.match(params.model.modelId)
 
                     when (params.reasoningLevel) {
                         ReasoningLevel.AUTO -> {} // 自动模式，不设置参数
 
                         ReasoningLevel.OFF -> {
-                            if (ModelRegistry.GEMINI_3_SERIES.match(modelId = params.model.modelId)) {
+                            if (ModelRegistry.GEMINI_4.match(params.model.modelId)) {
+                                // Gemini 4 rejects minimal; let the service choose its default.
+                            } else if (useThinkingLevel) {
                                 put("thinkingLevel", "minimal")
                             } else if (!isGeminiPro) {
                                 put("thinkingBudget", 0)
@@ -412,7 +443,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                         }
 
                         else -> {
-                            if (ModelRegistry.GEMINI_3_SERIES.match(modelId = params.model.modelId)) {
+                            if (useThinkingLevel) {
                                 when (params.reasoningLevel) {
                                     ReasoningLevel.LOW -> put("thinkingLevel", "low")
                                     ReasoningLevel.MEDIUM -> put("thinkingLevel", "medium")
@@ -433,9 +464,19 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
             buildContents(messages)
         )
 
-        // Tools
-        if (params.tools.isNotEmpty() && params.model.abilities.contains(ModelAbility.TOOL)) {
-            put("tools", buildJsonArray {
+        val builtInTools = params.model.tools.mapNotNull { tool ->
+            when (tool) {
+                BuiltInTools.Search -> buildJsonObject { put("googleSearch", buildJsonObject {}) }
+                BuiltInTools.UrlContext -> buildJsonObject { put("urlContext", buildJsonObject {}) }
+                BuiltInTools.ImageGeneration -> null
+            }
+        }
+        val supportsToolCombination = ModelRegistry.GEMINI_3_SERIES.match(params.model.modelId) ||
+            ModelRegistry.GEMINI_4.match(params.model.modelId)
+        val tools = buildJsonArray {
+            if (params.tools.isNotEmpty() && ModelAbility.TOOL in params.model.abilities &&
+                (builtInTools.isEmpty() || supportsToolCombination)
+            ) {
                 add(buildJsonObject {
                     put("functionDeclarations", buildJsonArray {
                         params.tools.forEach { tool ->
@@ -444,47 +485,16 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                                 put("description", JsonPrimitive(tool.description))
                                 put(
                                     key = "parameters",
-                                    element = json.encodeToJsonElement(tool.parameters())
-                                        .removeElements(
-                                            listOf(
-                                                "const",
-                                                "exclusiveMaximum",
-                                                "exclusiveMinimum",
-                                                "format",
-                                                "additionalProperties",
-                                                "enum",
-                                            )
-                                        )
+                                    element = json.encodeToJsonElement(tool.parameters()).toGeminiToolSchema(),
                                 )
                             })
                         }
                     })
                 })
-            })
+            }
+            builtInTools.forEach { add(it) }
         }
-        // Model BuiltIn Tools
-        // 目前不能和工具调用兼容
-        if (params.model.tools.isNotEmpty()) {
-            put("tools", buildJsonArray {
-                params.model.tools.forEach { builtInTool ->
-                    when (builtInTool) {
-                        BuiltInTools.Search -> {
-                            add(buildJsonObject {
-                                put("googleSearch", buildJsonObject {})
-                            })
-                        }
-
-                        BuiltInTools.UrlContext -> {
-                            add(buildJsonObject {
-                                put("urlContext", buildJsonObject {})
-                            })
-                        }
-
-                        else -> {}
-                    }
-                }
-            })
-        }
+        if (tools.isNotEmpty()) put("tools", tools)
 
         // Safety Settings
         putJsonArray("safetySettings") {
@@ -534,9 +544,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
             message["role"]?.jsonPrimitive?.contentOrNull ?: "model"
         )
         val content = message["content"]?.jsonObject ?: error("No content")
-        val parts = content["parts"]?.jsonArray?.map { part ->
-            parseMessagePart(part.jsonObject)
-        } ?: emptyList()
+        val parts = parseMessageParts(content["parts"]?.jsonArray)
 
         val groundingMetadata = message["groundingMetadata"]?.jsonObject
         Log.i(TAG, "parseMessage: $groundingMetadata")
@@ -565,7 +573,28 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         return chunks
     }
 
-    private fun parseMessagePart(jsonObject: JsonObject): UIMessagePart {
+    private fun parseMessageParts(parts: JsonArray?): List<UIMessagePart> = buildList {
+        parts.orEmpty().forEach { element ->
+            val part = parseMessagePart(element.jsonObject) ?: return@forEach
+            if (part is UIMessagePart.Text && part.text.isEmpty() && part.metadata != null) {
+                // 不带文本的签名 part：挂到前一个还没有签名的文本/思考 part 上，否则单独保留
+                val previous = lastOrNull()
+                when {
+                    previous is UIMessagePart.Text && previous.metadata == null ->
+                        set(lastIndex, previous.copy(metadata = part.metadata))
+
+                    previous is UIMessagePart.Reasoning && previous.metadata == null ->
+                        set(lastIndex, previous.copy(metadata = part.metadata))
+
+                    else -> add(part)
+                }
+                return@forEach
+            }
+            add(part)
+        }
+    }
+
+    private fun parseMessagePart(jsonObject: JsonObject): UIMessagePart? {
         return when {
             jsonObject.containsKey("text") -> {
                 val thought = jsonObject["thought"]?.jsonPrimitive?.booleanOrNull ?: false
@@ -573,8 +602,12 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 if (thought) UIMessagePart.Reasoning(
                     reasoning = text,
                     createdAt = Clock.System.now(),
-                    finishedAt = null
-                ) else UIMessagePart.Text(text)
+                    finishedAt = null,
+                    metadata = jsonObject.toGoogleThoughtMetadata(),
+                ) else UIMessagePart.Text(
+                    text = text,
+                    metadata = jsonObject.toGoogleThoughtMetadata(),
+                )
             }
 
             jsonObject.containsKey("functionCall") -> {
@@ -614,9 +647,21 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 )
             }
 
-            else -> error("unknown message part type: $jsonObject")
+            // Gemini 可能单独下发只含 thoughtSignature 的 part
+            jsonObject.containsKey("thoughtSignature") -> UIMessagePart.Text(
+                text = "",
+                metadata = jsonObject.toGoogleThoughtMetadata(),
+            )
+
+            // 未知 part 直接跳过，避免整次请求失败
+            else -> null
         }
     }
+
+    private fun JsonObject.toGoogleThoughtMetadata(): JsonObject? =
+        this["thoughtSignature"]?.jsonPrimitive?.contentOrNull?.let {
+            buildJsonObject { put("thoughtSignature", it) }
+        }
 
     private fun buildContents(messages: List<UIMessage>): JsonArray {
         val contents = buildJsonArray {
@@ -698,15 +743,8 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                                     put("text", toolImages.joinToString(", ") { "[Tool ${it.first} returned an image]" })
                                 })
                                 toolImages.forEach { (_, imagePart) ->
-                                    add(buildJsonObject {
-                                        imagePart.encodeBase64(false).getOrNull()?.let { encoded ->
-                                            put("inlineData", buildJsonObject {
-                                                put("mimeType", encoded.mimeType)
-                                                put("data", encoded.base64)
-                                            })
-                                        } ?: run {
-                                            put("text", "[Image encoding failed]")
-                                        }
+                                    add(imagePart.toGooglePart() ?: buildJsonObject {
+                                        put("text", "[Image encoding failed]")
                                     })
                                 }
                             }
@@ -735,8 +773,37 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
     }
 
     private fun UIMessagePart.toGooglePart(): JsonObject? = when (this) {
-        is UIMessagePart.Text -> buildJsonObject {
-            put("text", text)
+        is UIMessagePart.Text -> {
+            val thoughtSignature = metadata?.get("thoughtSignature")?.jsonPrimitive?.contentOrNull
+            // Protobuf 要求 Part.text 非空，空文本只保留签名；两者皆空不回传
+            if (text.isEmpty() && thoughtSignature == null) {
+                null
+            } else {
+                buildJsonObject {
+                    if (text.isNotEmpty()) put("text", text)
+                    thoughtSignature?.let { put("thoughtSignature", it) }
+                }
+            }
+        }
+
+        // Gemini 强制校验: 带 thought:true 的 part 必须携带有效 thoughtSignature，且 Part.text 非空。
+        // 其他模型或旧数据产生的无签名思考块直接过滤，绝不能以 thought:true 回传；
+        // 有签名但思考文本为空时只回传签名本身（与 Gemini 单独下发签名 part 的形态一致）
+        is UIMessagePart.Reasoning -> {
+            val signature = metadata?.get("thoughtSignature")?.jsonPrimitive?.contentOrNull
+            when {
+                signature == null -> null
+
+                reasoning.isEmpty() -> buildJsonObject {
+                    put("thoughtSignature", signature)
+                }
+
+                else -> buildJsonObject {
+                    put("text", reasoning)
+                    put("thought", true)
+                    put("thoughtSignature", signature)
+                }
+            }
         }
 
         is UIMessagePart.Image -> {
@@ -783,7 +850,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
             put("name", toolName)
             put("args", inputAsJson())
         })
-        metadata?.get("thoughtSignature")?.let {
+        metadata?.get("thoughtSignature")?.jsonPrimitive?.contentOrNull?.let {
             put("thoughtSignature", it)
         }
     }

@@ -21,6 +21,7 @@ data class Tool(
     val parameters: () -> InputSchema? = { null },
     val systemPrompt: (model: Model, messages: List<UIMessage>) -> String = { _, _ -> "" },
     val needsApproval: Boolean = false,
+    val approvalContext: JsonObject? = null,
     val execute: suspend (JsonElement) -> List<UIMessagePart>
 )
 

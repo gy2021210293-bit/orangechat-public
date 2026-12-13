@@ -1185,6 +1185,97 @@ private class PluginWebViewClient(
                 }
             }
 
+            "musicPlayPlaylist" -> {
+                val callbackId = params["callbackId"].orEmpty()
+                try {
+                    val paths = JSONArray(params["paths"].orEmpty()).let { values ->
+                        (0 until values.length()).map { values.getString(it) }
+                    }
+                    MusicPlayerService.playPlaylist(
+                        webView.context, paths, params["title"].orEmpty(),
+                        params["repeat"]?.toBooleanStrictOrNull() ?: false
+                    )
+                    webView.post { webView.evaluateJavascript("window.__bridgeResult(${JSONObject.quote(callbackId)}, {success:true});", null) }
+                } catch (e: Exception) {
+                    webView.post { webView.evaluateJavascript("window.__bridgeResult(${JSONObject.quote(callbackId)}, {success:false,error:${JSONObject.quote(e.message ?: "play failed")}});", null) }
+                }
+            }
+
+            "musicPlaylistRepeat" -> {
+                val callbackId = params["callbackId"].orEmpty()
+                MusicPlayerService.setPlaylistRepeat(webView.context, params["repeat"]?.toBooleanStrictOrNull() ?: false)
+                webView.post { webView.evaluateJavascript("window.__bridgeResult(${JSONObject.quote(callbackId)}, {success:true});", null) }
+            }
+
+            "musicBackgroundPlay" -> {
+                val filePath = params["filePath"].orEmpty()
+                val volume = params["volume"]?.toFloatOrNull() ?: 0.25f
+                val callbackId = params["callbackId"].orEmpty()
+                try {
+                    MusicPlayerService.playBackground(webView.context, filePath, volume)
+                    webView.post { webView.evaluateJavascript("window.__bridgeResult(${JSONObject.quote(callbackId)}, {success:true});", null) }
+                } catch (e: Exception) {
+                    webView.post { webView.evaluateJavascript("window.__bridgeResult(${JSONObject.quote(callbackId)}, {success:false,error:${JSONObject.quote(e.message ?: "play failed")}});", null) }
+                }
+            }
+
+            "musicBackgroundVolume" -> {
+                val callbackId = params["callbackId"].orEmpty()
+                MusicPlayerService.setBackgroundVolume(webView.context, params["volume"]?.toFloatOrNull() ?: 0.25f)
+                webView.post { webView.evaluateJavascript("window.__bridgeResult(${JSONObject.quote(callbackId)}, {success:true});", null) }
+            }
+
+            "musicBackgroundStop" -> {
+                val callbackId = params["callbackId"].orEmpty()
+                MusicPlayerService.stopBackground(webView.context)
+                webView.post { webView.evaluateJavascript("window.__bridgeResult(${JSONObject.quote(callbackId)}, {success:true});", null) }
+            }
+
+            "radioSearchSongs" -> {
+                val callbackId = params["callbackId"].orEmpty()
+                val query = params["query"].orEmpty()
+                CoroutineScope(Dispatchers.IO).launch {
+                    val result = runCatching {
+                        me.rerere.rikkahub.data.music.NeteaseMusicClient(webView.context.applicationContext)
+                            .searchSongs(query, 10).fold(JSONArray()) { array, song ->
+                                array.put(JSONObject().put("id", song.id).put("name", song.name)
+                                    .put("artists", song.artists).put("album", song.album).put("coverUrl", song.coverUrl))
+                            }
+                    }
+                    val value = result.getOrNull()?.toString() ?: "null"
+                    webView.post { webView.evaluateJavascript("window.__bridgeResult(${JSONObject.quote(callbackId)}, $value);", null) }
+                }
+            }
+
+            "radioSongUrl" -> {
+                val callbackId = params["callbackId"].orEmpty()
+                val songId = params["songId"]?.toLongOrNull()
+                CoroutineScope(Dispatchers.IO).launch {
+                    val url = runCatching {
+                        if (songId == null) error("歌曲 ID 无效")
+                        me.rerere.rikkahub.data.music.NeteaseMusicClient(webView.context.applicationContext)
+                            .getPlayableUrl(songId)
+                    }.getOrNull()
+                    val value = url?.let(JSONObject::quote) ?: "null"
+                    webView.post { webView.evaluateJavascript("window.__bridgeResult(${JSONObject.quote(callbackId)}, $value);", null) }
+                }
+            }
+
+            "radioMelodyLibrary" -> {
+                val callbackId = params["callbackId"].orEmpty()
+                val melodyStore = me.rerere.rikkahub.plugin.data.PluginDataStore(
+                    webView.context.applicationContext, "com.orangechat.plugin.pocket-melody"
+                )
+                val value = JSONArray(melodyStore.getData("pocket_melody_library_v2") ?: "[]")
+                val melodyDir = melodyStore.getDataDir()
+                for (index in 0 until value.length()) {
+                    val item = value.optJSONObject(index) ?: continue
+                    val cached = File(melodyDir, "background_${item.optString("id")}.wav")
+                    if (cached.exists()) item.put("background_file", cached.absolutePath)
+                }
+                webView.post { webView.evaluateJavascript("window.__bridgeResult(${JSONObject.quote(callbackId)}, ${JSONObject.quote(value.toString())});", null) }
+            }
+
             "musicPause" -> {
                 val callbackId = params["callbackId"] ?: ""
                 try {
@@ -2138,6 +2229,30 @@ private const val bridgeJavascript = """
         },
         musicPlay: function(filePath, title, artist) {
             return bridgeCall('musicPlay', {filePath: filePath, title: title || '', artist: artist || ''});
+        },
+        musicPlayPlaylist: function(paths, title, repeat) {
+            return bridgeCall('musicPlayPlaylist', {paths: JSON.stringify(paths || []), title: title || 'AI 电台', repeat: String(!!repeat)});
+        },
+        musicPlaylistRepeat: function(repeat) {
+            return bridgeCall('musicPlaylistRepeat', {repeat: String(!!repeat)});
+        },
+        musicBackgroundPlay: function(filePath, volume) {
+            return bridgeCall('musicBackgroundPlay', {filePath: filePath, volume: volume});
+        },
+        musicBackgroundVolume: function(volume) {
+            return bridgeCall('musicBackgroundVolume', {volume: volume});
+        },
+        musicBackgroundStop: function() {
+            return bridgeCall('musicBackgroundStop', {});
+        },
+        radioSearchSongs: function(query) {
+            return bridgeCall('radioSearchSongs', {query: query || ''});
+        },
+        radioSongUrl: function(songId) {
+            return bridgeCall('radioSongUrl', {songId: songId});
+        },
+        radioMelodyLibrary: function() {
+            return bridgeCall('radioMelodyLibrary', {});
         },
         musicPause: function() {
             return bridgeCall('musicPause', {});

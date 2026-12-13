@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -37,7 +38,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
@@ -88,6 +88,7 @@ import me.rerere.common.android.appTempFolder
 import me.rerere.highlight.Highlighter
 import me.rerere.highlight.LocalHighlighter
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.sentImageOrNull
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.model.Conversation
@@ -95,6 +96,7 @@ import me.rerere.rikkahub.ui.components.message.MessagePartBlock
 import me.rerere.rikkahub.ui.components.message.ThinkingStep
 import me.rerere.rikkahub.ui.components.message.groupMessageParts
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
+import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.BitmapComposer
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
@@ -114,6 +116,7 @@ import java.io.FileOutputStream
 import java.time.LocalDateTime
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.DurationUnit
+import me.rerere.rikkahub.ui.theme.ChatFrostedBottomSheet
 
 @Composable
 fun ChatExportSheet(
@@ -130,7 +133,7 @@ fun ChatExportSheet(
     var imageExportOptions by remember { mutableStateOf(ImageExportOptions()) }
 
     if (visible) {
-        ModalBottomSheet(
+        ChatFrostedBottomSheet(
             onDismissRequest = onDismissRequest,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
@@ -536,7 +539,10 @@ private fun ExportedChatMessage(
     prevMessage: UIMessage? = null,
     options: ImageExportOptions = ImageExportOptions()
 ) {
-    if (message.parts.isEmptyUIMessage()) return
+    val hasDisplayableSentImage = remember(message.parts) {
+        message.role == MessageRole.ASSISTANT && message.parts.any { (it as? UIMessagePart.Tool)?.sentImageOrNull() != null }
+    }
+    if (message.parts.isEmptyUIMessage() && !hasDisplayableSentImage) return
     val context = LocalContext.current
     val settings = LocalSettings.current
     val model = message.modelId?.let { settings.findModelById(it) }
@@ -558,6 +564,17 @@ private fun ExportedChatMessage(
         ) {
             groupedParts.forEach { block ->
                 when (block) {
+                    is MessagePartBlock.ThoughtBlock -> {
+                        if (block.thought.reasoning.isNotBlank()) {
+                            Text(
+                                text = block.thought.reasoning,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
                     is MessagePartBlock.ThinkingBlock -> {
                         if (block.steps.isNotEmpty()) {
                             ChainOfThought(
@@ -577,6 +594,23 @@ private fun ExportedChatMessage(
                                             tool = step.tool
                                         )
                                     }
+                                }
+                            }
+                            if (message.role == MessageRole.ASSISTANT) {
+                                val sentImages = remember(block.steps) {
+                                    block.steps.filterIsInstance<ThinkingStep.ToolStep>()
+                                        .mapNotNull { it.tool.sentImageOrNull() }
+                                        .distinctBy { it.toolCallId }
+                                }
+                                sentImages.forEach { sentImage ->
+                                    ZoomableAsyncImage(
+                                        model = sentImage.localUri,
+                                        contentDescription = sentImage.description.ifBlank { null },
+                                        modifier = Modifier
+                                            .widthIn(max = 240.dp)
+                                            .heightIn(max = 280.dp)
+                                            .clip(MaterialTheme.shapes.large),
+                                    )
                                 }
                             }
                         }
@@ -738,6 +772,11 @@ private fun ChainOfThoughtScope.ExportedToolStep(
         }
 
         "scrape_web" -> stringResource(R.string.chat_message_tool_scrape_web)
+        "workspace_delegate" -> runCatching {
+            val obj = tool.inputAsJson().jsonObject
+            obj["title"]?.jsonPrimitiveOrNull?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: obj["task"]?.jsonPrimitiveOrNull?.contentOrNull?.lineSequence()?.firstOrNull()?.take(40)
+        }.getOrNull() ?: "工作区子任务"
         else -> stringResource(R.string.chat_message_tool_call_generic, tool.toolName)
     }
     ControlledChainOfThoughtStep(

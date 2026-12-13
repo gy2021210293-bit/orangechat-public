@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -42,7 +42,7 @@ class WorkspaceManager(
 
     fun tempDir(root: String): File = File(workspaceDir(root), TEMP_DIR)
 
-    fun hasRootfs(root: String): Boolean = File(linuxDir(root), "bin/sh").isFile
+    fun hasRootfs(root: String): Boolean = isUsableRootfs(linuxDir(root))
 
     fun deleteWorkspace(root: String): Boolean = workspaceDir(root).deleteRecursively()
 
@@ -113,6 +113,29 @@ class WorkspaceManager(
     fun moveFile(root: String, source: String, target: String, overwrite: Boolean = false): WorkspaceFileEntry =
         fileSystem.move(filesDir(root), source, target, overwrite)
 
+    fun resolveRootfsFile(
+        root: String,
+        path: String,
+        mounts: List<WorkspaceBindMount> = emptyList(),
+    ): File {
+        require(path.startsWith('/')) { "Rootfs path must be absolute" }
+        val normalized = File(path).toPath().normalize().joinToString("/", prefix = "/")
+        val configuredMounts = (shellRunner as? ProotShellRunner)?.extraBindMounts.orEmpty()
+        val mount = (configuredMounts + mounts)
+            .filter { normalized == it.target || normalized.startsWith("${it.target}/") }
+            .maxByOrNull { it.target.length }
+        if (mount != null) {
+            return fileSystem.resolve(mount.source, normalized.removePrefix(mount.target).trimStart('/'))
+        }
+        if (normalized == "/workspace" || normalized.startsWith("/workspace/")) {
+            return fileSystem.resolve(filesDir(root), normalized.removePrefix("/workspace").trimStart('/'))
+        }
+        require(listOf("/proc", "/sys", "/dev").none { normalized == it || normalized.startsWith("$it/") }) {
+            "Use workspace_shell for kernel filesystems"
+        }
+        return fileSystem.resolve(linuxDir(root), normalized.trimStart('/'))
+    }
+
     fun glob(root: String, pattern: String, path: String = ""): List<WorkspaceFileEntry> =
         fileSystem.glob(filesDir(root), pattern, path)
 
@@ -132,14 +155,38 @@ class WorkspaceManager(
         cwd: String = "",
         timeoutMillis: Long = DEFAULT_COMMAND_TIMEOUT_MS,
         stdin: ByteArray? = null,
-    ): WorkspaceCommandResult {
+        bindMounts: List<WorkspaceBindMount> = emptyList(),
+        shellCompatibilityMode: Boolean = false,
+    ): WorkspaceCommandResult = shellRunner.execute(
+        commandContext(root, command, cwd, timeoutMillis, stdin, bindMounts, shellCompatibilityMode),
+    )
+
+    fun startBackground(
+        root: String,
+        command: String,
+        cwd: String,
+        bindMounts: List<WorkspaceBindMount>,
+        shellCompatibilityMode: Boolean,
+    ): WorkspaceBackgroundCommand {
+        val runner = shellRunner as? ProotShellRunner ?: error("Workspace background execution requires PRoot")
+        return runner.startBackground(commandContext(root, command, cwd, 0, null, bindMounts, shellCompatibilityMode))
+    }
+
+    private fun commandContext(
+        root: String,
+        command: String,
+        cwd: String,
+        timeoutMillis: Long,
+        stdin: ByteArray?,
+        bindMounts: List<WorkspaceBindMount>,
+        shellCompatibilityMode: Boolean,
+    ): WorkspaceShellContext {
         require(command.isNotBlank()) { "Command is required" }
         val workingDir = fileSystem.resolve(filesDir(root), cwd)
         require(workingDir.exists()) { "Working directory does not exist: $cwd" }
         require(workingDir.isDirectory) { "Working path is not a directory: $cwd" }
 
-        return shellRunner.execute(
-            WorkspaceShellContext(
+        return WorkspaceShellContext(
                 root = root,
                 command = command,
                 cwd = cwd,
@@ -149,12 +196,13 @@ class WorkspaceManager(
                 workingDir = workingDir,
                 timeoutMillis = timeoutMillis,
                 stdin = stdin,
-            )
+                bindMounts = bindMounts,
+                shellCompatibilityMode = shellCompatibilityMode,
         )
     }
 
     private fun requireValidRoot(root: String) {
-        require(root.matches(ROOT_NAME_REGEX)) {
+        require(root != "." && root != ".." && root.matches(ROOT_NAME_REGEX)) {
             "Invalid workspace root name: $root"
         }
     }

@@ -7,7 +7,9 @@
 package me.rerere.rikkahub.ui.components.richtext
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,12 +23,16 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
+import coil3.request.fallback
 import coil3.request.placeholder
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.service.StickerRepository
+import me.rerere.rikkahub.data.service.isLocalStickerUrl
 import me.rerere.rikkahub.ui.components.ui.ImagePreviewDialog
 import me.rerere.rikkahub.ui.components.ui.LocalExportContext
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import org.koin.compose.koinInject
 
 @Composable
 fun ZoomableAsyncImage(
@@ -36,13 +42,22 @@ fun ZoomableAsyncImage(
     alignment: Alignment = Alignment.Center,
     contentScale: ContentScale = ContentScale.Fit,
     alpha: Float = DefaultAlpha,
+    onLongClick: (() -> Unit)? = null,
 ) {
     var showImageViewer by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val stickers: StickerRepository = koinInject()
+    val catalog by stickers.stickers.collectAsState()
+    val loadingCatalog by stickers.loading.collectAsState()
+    val isSticker = model?.let(::isLocalStickerUrl) == true
+    val imageModel = remember(model, catalog, loadingCatalog) {
+        if (isSticker) stickers.localFile(model) else model
+    }
     val placeholder = if(LocalDarkMode.current) R.drawable.placeholder_dark else R.drawable.placeholder
     val export = LocalExportContext.current
     val coilModel = ImageRequest.Builder(context)
-        .data(model)
+        .data(imageModel)
+        .fallback(placeholder)
         .placeholder(placeholder)
         .crossfade(false)
         .allowHardware(!export)
@@ -53,8 +68,19 @@ fun ZoomableAsyncImage(
         contentDescription = contentDescription,
         modifier = modifier
             .shimmer(isLoading = loading)
-            .clickable {
-                showImageViewer = true
+            .let { base ->
+                val clickEnabled = !isSticker || imageModel != null
+                if (onLongClick != null) {
+                    base.combinedClickable(
+                        enabled = clickEnabled,
+                        onClick = { showImageViewer = true },
+                        onLongClick = onLongClick,
+                    )
+                } else {
+                    base.clickable(enabled = clickEnabled) {
+                        showImageViewer = true
+                    }
+                }
             },
         contentScale = contentScale,
         alpha = alpha,

@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.SkillPaths
+import me.rerere.rikkahub.data.memory.v1.MemoryImageService
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.WebDavConfig
@@ -40,6 +41,7 @@ class WebDavSync(
     private val context: Context,
     private val httpClient: HttpClient,
     private val pluginRepository: PluginRepository,
+    private val memoryImageService: MemoryImageService,
 ) {
     private fun getClient(config: WebDavConfig): WebDavClient {
         return WebDavClient(config, httpClient)
@@ -159,7 +161,8 @@ class WebDavSync(
                 name = "settings.json",
                 content = json.encodeToString(settingsStore.settingsFlow.value.copy(assistants =
                     settingsStore.settingsFlow.value.assistants.map { it.copy(affectiveJevApiKey =
-                        me.rerere.rikkahub.data.ai.affect.JevKeyCipher.encrypt(it.affectiveJevApiKey)) }))
+                        me.rerere.rikkahub.data.ai.affect.JevKeyCipher.encrypt(it.affectiveJevApiKey)) },
+                    stackChanSetting = me.rerere.rikkahub.data.datastore.StackChanSetting()))
             )
 
             // Backup database files
@@ -186,7 +189,7 @@ class WebDavSync(
                 if (uploadFolder.exists() && uploadFolder.isDirectory) {
                     Log.i(TAG, "prepareBackupFile: Backing up files from ${uploadFolder.absolutePath}")
                     uploadFolder.listFiles()?.forEach { file ->
-                        if (file.isFile) {
+                        if (file.isFile && !file.name.startsWith("memory_image_")) {
                             addFileToZip(zipOut, file, "${FileFolders.UPLOAD}/${file.name}")
                         }
                     }
@@ -235,6 +238,17 @@ class WebDavSync(
                     }
                 }
             }
+
+            // Journal records and content-addressed image copies are part of every WebDAV backup,
+            // even when the user does not include their general uploads folder.
+            memoryImageService.indexedImageFiles().forEach { image ->
+                addFileToZip(zipOut, image, "${FileFolders.UPLOAD}/${image.name}")
+            }
+            addVirtualFileToZip(
+                zipOut = zipOut,
+                name = "orangechat_journal.json",
+                content = json.encodeToString(memoryImageService.exportBackupMetadata()),
+            )
         }
 
         Log.i(
@@ -258,6 +272,11 @@ class WebDavSync(
                     Log.i(TAG, "restoreFromBackupFile: Processing entry ${zipEntry.name}")
 
                     when (zipEntry.name) {
+                        "orangechat_journal.json" -> {
+                            val metadata = zipIn.readBytes().toString(Charsets.UTF_8)
+                            memoryImageService.restoreBackupMetadata(json.parseToJsonElement(metadata))
+                        }
+
                         "settings.json" -> {
                             val settingsJson = zipIn.readBytes().toString(Charsets.UTF_8)
                             Log.i(TAG, "restoreFromBackupFile: Restoring settings")
@@ -307,11 +326,12 @@ class WebDavSync(
                         }
 
                         else -> {
-                            if (config.items.contains(WebDavConfig.BackupItem.FILES) &&
+                            if ((config.items.contains(WebDavConfig.BackupItem.FILES) ||
+                                    zipEntry.name.substringAfter("${FileFolders.UPLOAD}/", "").startsWith("memory_image_")) &&
                                 zipEntry.name.startsWith("${FileFolders.UPLOAD}/")
                             ) {
                                 val fileName = zipEntry.name.substringAfter("${FileFolders.UPLOAD}/")
-                                if (fileName.isNotEmpty()) {
+                                if (fileName.isNotEmpty() && !fileName.contains("..") && !fileName.contains('/')) {
                                     val uploadFolder = File(context.filesDir, FileFolders.UPLOAD)
                                     if (!uploadFolder.exists()) {
                                         uploadFolder.mkdirs()

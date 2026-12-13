@@ -30,6 +30,7 @@ import me.rerere.hugeicons.stroke.Download04
 import me.rerere.hugeicons.stroke.Upload02
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.theme.chatUiTokens
 import me.rerere.rikkahub.utils.formatNumber
 import me.rerere.rikkahub.utils.toFixed
 import java.time.Duration
@@ -41,86 +42,89 @@ import java.time.Duration
 fun ChatMessageNerdLine(
     message: UIMessage,
     modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+    color: Color = MaterialTheme.chatUiTokens.subtleAction,
 ) {
-    val settings = LocalSettings.current.displaySetting
+    if (!LocalSettings.current.displaySetting.showTokenUsage) return
+    val usage = message.usage ?: return
 
-    ProvideTextStyle(MaterialTheme.typography.labelSmall.copy(color = color)) {
+    ProvideTextStyle(
+        MaterialTheme.typography.labelSmall.copy(
+            color = color,
+            fontFeatureSettings = "tnum",
+        )
+    ) {
         CompositionLocalProvider(LocalContentColor provides color) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
                 modifier = modifier.padding(horizontal = 4.dp),
             ) {
-                val usage = message.usage
-                if (settings.showTokenUsage && usage != null) {
-                    // Input tokens
-                    StatsItem(
-                        icon = {
-                            Icon(
-                                imageVector = HugeIcons.Upload02,
-                                contentDescription = "Input",
-                                tint = color,
-                                modifier = Modifier.size(12.dp)
+                // Input tokens
+                StatsItem(
+                    icon = {
+                        Icon(
+                            imageVector = HugeIcons.Upload02,
+                            contentDescription = "Input",
+                            tint = color,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    },
+                    content = {
+                        Text(text = "${usage.promptTokens.formatNumber()} tokens")
+                        // Cached tokens
+                        if (usage.cachedTokens > 0) {
+                            Text(
+                                text = "(${usage.cachedTokens.formatNumber()} cached)"
                             )
-                        },
-                        content = {
-                            Text(text = "${usage.promptTokens.formatNumber()} tokens")
-                            // Cached tokens
-                            if (usage.cachedTokens > 0) {
-                                Text(
-                                    text = "(${message.usage?.cachedTokens?.formatNumber() ?: "0"} cached)"
-                                )
-                            }
                         }
-                    )
-                    // Output tokens
-                    StatsItem(
-                        icon = {
-                            Icon(
-                                imageVector = HugeIcons.Download04,
-                                contentDescription = "Output",
-                                modifier = Modifier.size(12.dp)
-                            )
-                        },
-                        content = {
-                            Text(text = "${usage.completionTokens.formatNumber()} tokens")
-                        }
-                    )
-                    // TPS
-                    if (message.finishedAt != null) {
-                        val duration = Duration.between(
-                            message.createdAt.toJavaLocalDateTime(),
-                            message.finishedAt!!.toJavaLocalDateTime()
-                        )
-                        val tps = usage.completionTokens.toFloat() / duration.toMillis() * 1000
-                        val seconds = (duration.toMillis() / 1000f).toFixed(1)
-                        StatsItem(
-                            icon = {
-                                Icon(
-                                    imageVector = HugeIcons.Zap,
-                                    contentDescription = "Speed",
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            },
-                            content = {
-                                Text(text = "${tps.toFixed(1)} tok/s")
-                            }
-                        )
-
-                        StatsItem(
-                            icon = {
-                                Icon(
-                                    imageVector = HugeIcons.Clock02,
-                                    contentDescription = "Duration",
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            },
-                            content = {
-                                Text(text = "${seconds}s")
-                            }
-                        )
                     }
+                )
+                // Output tokens
+                StatsItem(
+                    icon = {
+                        Icon(
+                            imageVector = HugeIcons.Download04,
+                            contentDescription = "Output",
+                            modifier = Modifier.size(12.dp)
+                        )
+                    },
+                    content = {
+                        Text(text = "${usage.completionTokens.formatNumber()} tokens")
+                    }
+                )
+                // TPS
+                if (message.finishedAt != null) {
+                    val duration = Duration.between(
+                        message.createdAt.toJavaLocalDateTime(),
+                        message.finishedAt!!.toJavaLocalDateTime()
+                    )
+                    val tps = usage.completionTokens.toFloat() / duration.toMillis() * 1000
+                    val seconds = (duration.toMillis() / 1000f).toFixed(1)
+                    StatsItem(
+                        icon = {
+                            Icon(
+                                imageVector = HugeIcons.Zap,
+                                contentDescription = "Speed",
+                                modifier = Modifier.size(12.dp)
+                            )
+                        },
+                        content = {
+                            Text(text = "${tps.toFixed(1)} tok/s")
+                        }
+                    )
+
+                    StatsItem(
+                        icon = {
+                            Icon(
+                                imageVector = HugeIcons.Clock02,
+                                contentDescription = "Duration",
+                                modifier = Modifier.size(12.dp)
+                            )
+                        },
+                        content = {
+                            Text(text = "${seconds}s")
+                        }
+                    )
                 }
             }
         }

@@ -8,9 +8,12 @@ package me.rerere.rikkahub.ui.pages.extensions.workspace
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +27,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -44,11 +49,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -61,7 +68,10 @@ import androidx.core.content.FileProvider
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.ai.tools.isImagePath
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.Delete01
@@ -79,17 +89,20 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.FormItem
+import me.rerere.rikkahub.ui.components.ui.ImagePreviewDialog
 import me.rerere.rikkahub.ui.components.ui.RikkaConfirmDialog
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
+import me.rerere.rikkahub.utils.writeClipboardText
 import me.rerere.workspace.RootfsInstallStage
 import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.workspace.WorkspaceStorageArea
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
+import java.io.File
 
 @Composable
 fun WorkspaceDetailPage(id: String) {
@@ -104,6 +117,15 @@ fun WorkspaceDetailPage(id: String) {
 
     var deleteTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
     var showInstallDialog by remember { mutableStateOf(false) }
+    var showBackgroundTasks by remember(id) { mutableStateOf(false) }
+    if (showBackgroundTasks) {
+        WorkspaceBackgroundTasksDialog(id, onDismiss = { showBackgroundTasks = false })
+    }
+    var previewFile by remember { mutableStateOf<File?>(null) }
+    var editFile by remember { mutableStateOf<Pair<WorkspaceStorageArea, WorkspaceFileEntry>?>(null) }
+    val exportDirectoryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        vm.exportFilesToDirectory(it, context.contentResolver)
+    }
     // 导出目标文件条目：非空时触发系统"另存为"选择器
     var exportTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
 
@@ -205,6 +227,10 @@ fun WorkspaceDetailPage(id: String) {
                     approvals = vm.toolApprovals(state.workspace),
                     onInstallRootfs = { showInstallDialog = true },
                     onCancelInstall = { vm.cancelInstall() },
+                    onAddStorageMount = vm::addStorageMount,
+                    onShowBackgroundTasks = { showBackgroundTasks = true },
+                    onCompatibilityModeChange = vm::setShellCompatibilityMode,
+                    onRemoveStorageMount = vm::removeStorageMount,
                     onToolApprovalChange = { name, needsApproval -> vm.setToolApproval(name, needsApproval) },
                 )
 
@@ -212,12 +238,29 @@ fun WorkspaceDetailPage(id: String) {
                     state = state,
                     onSwitchArea = { vm.switchArea(it) },
                     onNavigateUp = { vm.navigateUp() },
-                    onOpen = { vm.navigateTo(it.path) },
+                    resolveImageThumbnail = vm::resolveImageThumbnail,
+                    onOpen = { entry ->
+                        when {
+                            entry.isDirectory -> vm.navigateTo(entry.path)
+                            entry.name.isImagePath() || entry.name.isWorkspaceHtml() -> {
+                                if (entry.sizeBytes > 8L * 1024 * 1024) {
+                                    toaster.show("文件过大，无法在工作区预览")
+                                } else {
+                                    vm.shareFile(entry, context.cacheDir) { previewFile = it }
+                                }
+                            }
+                            entry.name.isWorkspaceText() -> editFile = state.area to entry
+                        }
+                    },
+                    onBatchExport = { entries ->
+                        if (vm.prepareBatchExport(entries)) exportDirectoryLauncher.launch(null)
+                    },
                     onDelete = { deleteTarget = it },
                     onExport = { entry ->
                         exportTarget = entry
                         exportFileLauncher.launch(entry.name)
                     },
+                    onCopyPath = context::writeClipboardText,
                     onShare = { entry ->
                         vm.shareFile(entry, context.cacheDir) { file ->
                             val shareUri = FileProvider.getUriForFile(
@@ -252,6 +295,29 @@ fun WorkspaceDetailPage(id: String) {
         Text(stringResource(R.string.workspace_detail_delete_file_message, deleteTarget?.name ?: ""))
     }
 
+    editFile?.let { (area, entry) ->
+        WorkspaceTextEditorDialog(entry, area, vm, onDismiss = { editFile = null })
+    }
+
+    previewFile?.let { file ->
+        if (file.name.isWorkspaceHtml()) {
+            WorkspaceHtmlPreviewDialog(file, onDismiss = { previewFile = null })
+        } else {
+            ImagePreviewDialog(listOf(file.absolutePath), onDismissRequest = { previewFile = null })
+        }
+    }
+
+    state.exportResult?.let { result ->
+        AlertDialog(
+            onDismissRequest = vm::dismissExportResult,
+            title = { Text("批量导出") },
+            text = { Text(result) },
+            confirmButton = {
+                TextButton(onClick = vm::dismissExportResult) { Text(stringResource(R.string.confirm)) }
+            },
+        )
+    }
+
     RootfsInstallUrlDialog(
         show = showInstallDialog,
         onDismiss = { showInstallDialog = false },
@@ -272,6 +338,10 @@ private fun WorkspaceBasicPage(
     onInstallRootfs: () -> Unit,
     onCancelInstall: () -> Unit,
     onToolApprovalChange: (String, Boolean) -> Unit,
+    onAddStorageMount: (String) -> Unit,
+    onShowBackgroundTasks: () -> Unit,
+    onCompatibilityModeChange: (Boolean) -> Unit,
+    onRemoveStorageMount: (String) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -288,9 +358,41 @@ private fun WorkspaceBasicPage(
             )
         }
 
+        if (state.workspace != null) {
+            item {
+                FormItem(
+                    label = {
+                        Column {
+                            Text("终端兼容模式")
+                            Text("终端或命令在当前设备上无法正常运行时可尝试开启。", style = MaterialTheme.typography.bodySmall)
+                        }
+                    },
+                    tail = {
+                        Switch(
+                            checked = state.workspace.shellCompatibilityMode,
+                            onCheckedChange = onCompatibilityModeChange,
+                        )
+                    },
+                )
+            }
+        }
+
+        if (state.workspace != null) {
+            item {
+                OutlinedButton(onClick = onShowBackgroundTasks) { Text("后台任务") }
+            }
+        }
+
+        if (state.workspace != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            item {
+                WorkspaceStorageMountCard(state.workspace.storageMountPaths(), onAddStorageMount, onRemoveStorageMount)
+            }
+        }
+
         item {
             ToolApprovalCard(
                 approvals = approvals,
+                forced = state.workspace?.storageMountPaths()?.isNotEmpty() == true,
                 onChange = onToolApprovalChange,
             )
         }
@@ -309,7 +411,12 @@ private fun WorkspaceFilesPage(
     onDelete: (WorkspaceFileEntry) -> Unit,
     onExport: (WorkspaceFileEntry) -> Unit,
     onShare: (WorkspaceFileEntry) -> Unit,
+    onCopyPath: (String) -> Unit,
+    onBatchExport: (List<WorkspaceFileEntry>) -> Unit,
+    resolveImageThumbnail: suspend (WorkspaceStorageArea, WorkspaceFileEntry) -> File?,
 ) {
+    var selectedPaths by remember(state.area, state.currentPath) { mutableStateOf(emptySet<String>()) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -328,6 +435,32 @@ private fun WorkspaceFilesPage(
                 canGoUp = state.currentPath.isNotBlank(),
                 onGoUp = onNavigateUp,
             )
+        }
+
+        if (selectedPaths.isNotEmpty() || state.exporting) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (state.exporting) "正在导出…" else "已选 ${selectedPaths.size} 个文件",
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { selectedPaths = emptySet() },
+                        enabled = !state.exporting,
+                    ) { Text(stringResource(R.string.cancel)) }
+                    TextButton(
+                        onClick = {
+                            val entries = state.files.filter { it.path in selectedPaths && !it.isDirectory }
+                            onBatchExport(entries)
+                            selectedPaths = emptySet()
+                        },
+                        enabled = !state.exporting && selectedPaths.isNotEmpty(),
+                    ) { Text(stringResource(R.string.workspace_detail_export)) }
+                }
+            }
         }
 
         if (state.filesLoading) {
@@ -357,14 +490,30 @@ private fun WorkspaceFilesPage(
             items(state.files, key = { it.path }) { entry ->
                 FileRow(
                     entry = entry,
+                    area = state.area,
+                    resolveImageThumbnail = { resolveImageThumbnail(state.area, entry) },
                     onClick = {
-                        if (entry.isDirectory) {
-                            onOpen(entry)
+                        when {
+                            selectedPaths.isEmpty() -> onOpen(entry)
+                            entry.isDirectory -> Unit
+                            entry.path in selectedPaths -> selectedPaths = selectedPaths - entry.path
+                            else -> selectedPaths = selectedPaths + entry.path
                         }
                     },
+                    onLongClick = {
+                        if (!entry.isDirectory && !state.exporting) {
+                            selectedPaths = selectedPaths + entry.path
+                        }
+                    },
+                    selected = entry.path in selectedPaths,
+                    selecting = selectedPaths.isNotEmpty(),
                     onDelete = { onDelete(entry) },
                     onExport = { onExport(entry) },
                     onShare = { onShare(entry) },
+                    onCopyPath = {
+                        val base = if (state.area == WorkspaceStorageArea.FILES) "/workspace/" else "/"
+                        onCopyPath(base + entry.path.trimStart('/'))
+                    },
                     showDelete = !hideDelete,
                 )
             }
@@ -380,6 +529,11 @@ private fun RootfsInstallUrlDialog(
 ) {
     var url by remember(show) { mutableStateOf("https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz") }
     var error by remember(show) { mutableStateOf(false) }
+    val alpineArch = when (Build.SUPPORTED_ABIS.firstOrNull()) {
+        "arm64-v8a" -> "aarch64"
+        "x86_64" -> "x86_64"
+        else -> null
+    }
 
     RikkaConfirmDialog(
         show = show,
@@ -396,6 +550,15 @@ private fun RootfsInstallUrlDialog(
         onDismiss = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (alpineArch != null) {
+                TextButton(onClick = {
+                    url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/$alpineArch/" +
+                        "alpine-minirootfs-3.24.4-$alpineArch.tar.gz"
+                    error = false
+                }) {
+                    Text("使用 Alpine Linux")
+                }
+            }
             OutlinedTextField(
                 value = url,
                 onValueChange = {
@@ -466,6 +629,7 @@ private fun RootfsCard(
 @Composable
 private fun ToolApprovalCard(
     approvals: Map<String, Boolean>,
+    forced: Boolean,
     onChange: (String, Boolean) -> Unit,
 ) {
     Card(colors = CustomColors.cardColorsOnSurfaceContainer) {
@@ -482,7 +646,8 @@ private fun ToolApprovalCard(
                     label = { Text(workspaceToolLabel(name)) },
                     tail = {
                         Switch(
-                            checked = needsApproval,
+                            checked = forced || needsApproval,
+                            enabled = !forced,
                             onCheckedChange = { onChange(name, it) },
                         )
                     },
@@ -535,19 +700,40 @@ private fun PathBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileRow(
     entry: WorkspaceFileEntry,
+    area: WorkspaceStorageArea,
+    resolveImageThumbnail: suspend () -> File?,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    selected: Boolean,
+    selecting: Boolean,
     onDelete: () -> Unit,
     onExport: () -> Unit = {},
     onShare: () -> Unit = {},
+    onCopyPath: () -> Unit,
     showDelete: Boolean = true,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val thumbnail by produceState<File?>(null, area, entry) {
+        value = null
+        if (!entry.isDirectory && entry.name.isImagePath()) {
+            value = try {
+                resolveImageThumbnail()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
     Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick.takeUnless { entry.isDirectory },
+        ),
         colors = CustomColors.cardColorsOnSurfaceContainer,
     ) {
         Row(
@@ -556,7 +742,9 @@ private fun FileRow(
                 .padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
+            if (thumbnail != null) {
+                AsyncImage(model = thumbnail, contentDescription = null, modifier = Modifier.size(32.dp))
+            } else Icon(
                 imageVector = if (entry.isDirectory) HugeIcons.Folder01 else HugeIcons.File01,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
@@ -583,19 +771,28 @@ private fun FileRow(
                     )
                 }
             }
-            // 非目录文件显示"更多"下拉菜单（导出/分享）；目录不显示
-            if (!entry.isDirectory) {
-                Box {
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(
-                            imageVector = HugeIcons.MoreVertical,
-                            contentDescription = null,
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                    ) {
+            if (selecting && !entry.isDirectory) {
+                Checkbox(checked = selected, onCheckedChange = null)
+            }
+            if (!selecting) Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(
+                        imageVector = HugeIcons.MoreVertical,
+                        contentDescription = null,
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("复制路径") },
+                        onClick = {
+                            menuExpanded = false
+                            onCopyPath()
+                        },
+                    )
+                    if (!entry.isDirectory) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.workspace_detail_export)) },
                             leadingIcon = {
@@ -625,7 +822,7 @@ private fun FileRow(
                     }
                 }
             }
-            if (showDelete) {
+            if (showDelete && !selecting) {
                 IconButton(onClick = onDelete) {
                     Icon(
                         imageVector = HugeIcons.Delete01,
@@ -651,6 +848,8 @@ private fun formatSize(bytes: Long): String = when {
 @Composable
 private fun workspaceToolLabel(name: String): String = when (name) {
     "workspace_read_file" -> stringResource(R.string.workspace_detail_tool_read_file)
+    "workspace_list_files" -> "列出目录"
+    "workspace_search_files" -> "搜索文件内容"
     "workspace_write_file" -> stringResource(R.string.workspace_detail_tool_write_file)
     "workspace_edit_file" -> stringResource(R.string.workspace_detail_tool_edit_file)
     "workspace_shell" -> stringResource(R.string.workspace_detail_tool_shell)

@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -29,6 +29,7 @@ import me.rerere.rikkahub.data.ai.toToolResult
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.stackchan.StackChanClient
 import me.rerere.rikkahub.data.datastore.getSelectedTTSProvider
 import me.rerere.rikkahub.service.VoiceCallService
 import me.rerere.tts.provider.TTSManager
@@ -38,6 +39,9 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.TextStyle
 import java.util.Locale
+
+const val ASK_USER_TOOL_NAME = "ask_user"
+const val ASK_USER_BACKGROUND_STATUS = "interactive_input_unavailable"
  
 @Serializable
 sealed class LocalToolOption {
@@ -139,6 +143,23 @@ sealed class LocalToolOption {
     @Serializable
     @SerialName("ssh")
     data object Ssh : LocalToolOption()
+
+    /**
+     * M5Stack CoreS3 桌面机器人（Stack-chan）表情控制.
+     * 开启后 AI 可在对话中根据语境主动向局域网机器人发送表情指令 (happy/sad/angry/surprised/normal).
+     */
+    @Serializable
+    @SerialName("stackchan_emotion")
+    data object StackChanEmotion : LocalToolOption()
+
+    /**
+     * 读取屏幕. 开启后向 AI 注册 read_current_screen 工具，AI 可在明确被问及时读取当前前台
+     * 窗口的 App 名、页面标题和可见文字（上限 1 500 字符），不截图、不点击、不滑动。
+     * 与屏幕自动化相互独立，可单独开启。
+     */
+    @Serializable
+    @SerialName("read_current_screen")
+    data object ReadCurrentScreen : LocalToolOption()
 }
  
 class LocalTools(
@@ -150,6 +171,10 @@ class LocalTools(
     private val ttsManager: TTSManager,
     private val settingsStore: SettingsStore,
 ) {
+    val stackChanEmotionTool by lazy {
+        createStackChanEmotionTool(settingsStore)
+    }
+
     val javascriptTool by lazy {
         Tool(
             name = "eval_javascript",
@@ -612,9 +637,6 @@ class LocalTools(
         if (options.contains(LocalToolOption.RequestVoiceCall) && conversationId != null) {
             tools.add(createRequestVoiceCallTool(conversationId))
         }
-        if (options.contains(LocalToolOption.PatUser)) {
-            tools.add(createPatUserTool(invocationContext))
-        }
         if (
             options.contains(LocalToolOption.ImageGeneration) &&
             invocationContext.callerConversationId != null &&
@@ -627,7 +649,7 @@ class LocalTools(
         }
         // 注: 本地短信工具已废弃, 与系统工具同名冲突。改由系统工具侧提供。
         if (options.contains(LocalToolOption.Calendar)) {
-            tools.add(createCalendarTool(context))
+            tools.add(createCalendarTool(context, settingsStore))
         }
         if (options.contains(LocalToolOption.WebFetch)) {
             tools.add(webFetchTool)
@@ -657,6 +679,12 @@ class LocalTools(
             tools.add(me.rerere.rikkahub.data.ai.tools.local.sshUploadTool(context, sshHostRepository))
             tools.add(me.rerere.rikkahub.data.ai.tools.local.sshDownloadTool(context, sshHostRepository))
             tools.add(me.rerere.rikkahub.data.ai.tools.local.forgetSshHostKeyTool(context))
+        }
+        if (options.contains(LocalToolOption.StackChanEmotion)) {
+            tools.add(stackChanEmotionTool)
+        }
+        if (options.contains(LocalToolOption.ReadCurrentScreen)) {
+            tools.add(me.rerere.rikkahub.data.ai.tools.local.readCurrentScreenTool(context))
         }
         return tools
     }
@@ -707,4 +735,87 @@ private fun createImageGenerationTool(context: ToolInvocationContext) = Tool(
             ).toToolResult()
         )
     },
+)
+
+private fun createStackChanEmotionTool(settingsStore: SettingsStore) = Tool(
+    name = "control_robot_emotion",
+    description = """
+        Control the facial expression of the physical M5Stack CoreS3 desktop robot (Stack-chan) on the local network.
+        Call this when you want to convey a non-verbal emotional reaction (happy, sad, angry, surprised, or normal).
+        Guidelines:
+        - Do NOT call this every turn. Most normal conversation turns should NOT trigger an expression.
+        - At most ONE call per assistant turn.
+        - Express your own appropriate emotional reaction or empathy rather than blindly copying the user's emotion (e.g. show warm happy when comforting, surprised on unexpected news).
+        - If the robot is offline or not configured, this returns an error and the conversation continues normally.
+    """.trimIndent().replace("\n", " "),
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("emotion", buildJsonObject {
+                    put("type", "string")
+                    put(
+                        "enum",
+                        kotlinx.serialization.json.buildJsonArray {
+                            add("normal")
+                            add("happy")
+                            add("sad")
+                            add("angry")
+                            add("surprised")
+                        }
+                    )
+                    put("description", "The emotion to display on the robot: normal, happy, sad, angry, or surprised")
+                })
+                put("duration_ms", buildJsonObject {
+                    put("type", "integer")
+                    put("description", "How long the emotion lasts in milliseconds (500 to 10000, default 3000). The robot will automatically return to normal.")
+                })
+            },
+            required = listOf("emotion")
+        )
+    },
+    execute = { input ->
+        val rawEmotion = input.jsonObject["emotion"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase().orEmpty()
+        val emotion = when (rawEmotion) {
+            "happy", "smile", "joy", "laugh", "glad" -> "happy"
+            "sad", "sorrow", "cry", "grief" -> "sad"
+            "angry", "rage", "furious" -> "angry"
+            "surprised", "shock", "wonder", "astonished" -> "surprised"
+            "normal", "neutral", "calm" -> "normal"
+            else -> "normal"
+        }
+        val durationMs = input.jsonObject["duration_ms"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.coerceIn(500, 10000) ?: 3000
+        val config = settingsStore.settingsFlow.value.stackChanSetting
+
+        if (config.deviceIp.isBlank()) {
+            val payload = buildJsonObject {
+                put("ok", false)
+                put("error", "Robot IP is not configured in settings")
+            }
+            return@Tool listOf(UIMessagePart.Text(payload.toString()))
+        }
+
+        val result = StackChanClient.sendExpression(
+            ip = config.deviceIp,
+            token = config.deviceToken,
+            emotion = emotion,
+            durationMs = durationMs,
+            timeoutMs = 3000
+        )
+
+        val payload = result.fold(
+            onSuccess = { responseText ->
+                buildJsonObject {
+                    put("ok", true)
+                    put("response", responseText)
+                }
+            },
+            onFailure = { error ->
+                buildJsonObject {
+                    put("ok", false)
+                    put("error", ". (Robot is currently unreachable. Do not retry this tool in this turn; continue replying naturally.)")
+                }
+            }
+        )
+        listOf(UIMessagePart.Text(payload.toString()))
+    }
 )

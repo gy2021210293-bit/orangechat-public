@@ -1,0 +1,106 @@
+{
+  "id": "com.orangechat.plugin.sleep-audio",
+  "name": "AI 电台",
+  "description": "AI 电台：晚安电台、较真电台、上电自检三档节目，音频保存在本机",
+  "version": "4.2.0",
+  "author": "Huxley",
+  "icon": "📻",
+  "entry": "main.js",
+  "customPageWebView": {
+    "entry": "ui/index.html"
+  },
+  "config": [
+    {
+      "name": "sleep_prompt",
+      "type": "string",
+      "label": "晚安电台提示词",
+      "description": "晚安电台的 TTS 音色提示词，留空使用默认温润哄睡男声",
+      "required": false,
+      "default": "23-26岁年轻男生，音色干净清爽，略带低沉的颗粒感，清亮扎实，不单薄。哄睡时语气更温柔，语速稍慢，多一点轻柔气音与舒展停顿，像在夜里安静陪伴，让人慢慢放松下来。"
+    },
+    {
+      "name": "truth_prompt",
+      "type": "string",
+      "label": "较真电台提示词",
+      "description": "较真电台的 TTS 音色提示词，留空使用默认闲聊男声",
+      "required": false,
+      "default": "23-26岁年轻男生，音色干净清爽，略带低沉的颗粒感，清亮扎实，不单薄。说话像跟熟人面对面闲聊，放松随性，边想边说，有即兴交谈的跳跃感。语速自然偏快，吐字干脆利落，气息连贯地往前走，快而不赶。整体语调平缓，起伏很小，接近平铺直叙，说到有意思的地方自然轻快一下，尾音干脆收住，带着让人舒服踏实的日常陪伴感，和一点若有若无的笑意。"
+    },
+    {
+      "name": "check_prompt",
+      "type": "string",
+      "label": "上电自检提示词",
+      "description": "上电自检的 TTS 音色提示词，留空使用默认闲聊男声",
+      "required": false,
+      "default": "23-26岁年轻男生，音色干净清爽，略带低沉的颗粒感，清亮扎实，不单薄。说话像跟熟人面对面闲聊，放松随性，边想边说，有即兴交谈的跳跃感。语速自然偏快，吐字干脆利落，气息连贯地往前走，快而不赶。整体语调平缓，起伏很小，接近平铺直叙，说到有意思的地方自然轻快一下，尾音干脆收住，带着让人舒服踏实的日常陪伴感，和一点若有若无的笑意。"
+    }
+  ],
+  "tools": [
+    {
+      "name": "generate_radio_audio",
+      "description": "制作并保存一期 AI 电台节目。除完整主持稿、栏目和标题外，请按节目内容选择背景音类型 none、netease 或 melody。netease 需返回歌曲 ID、歌名和歌手。melody 需返回完整 ABC 乐谱、乐器和曲名。",
+      "parameters": [
+        {
+          "name": "script",
+          "type": "string",
+          "required": true,
+          "description": "完整的电台主持稿"
+        },
+        {
+          "name": "program",
+          "type": "string",
+          "required": false,
+          "description": "栏目：sleep（晚安电台）、truth（较真电台）、check（上电自检）"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false,
+          "description": "节目标题"
+        },
+        {
+          "name": "background_type",
+          "type": "string",
+          "required": false,
+          "description": "根据节目内容选择 none（不配乐）、netease（网易云歌曲）或 melody（灵动乐坊作曲）"
+        },
+        {
+          "name": "song_id",
+          "type": "string",
+          "required": false,
+          "description": "网易云歌曲 ID"
+        },
+        {
+          "name": "song_name",
+          "type": "string",
+          "required": false,
+          "description": "推荐歌曲名"
+        },
+        {
+          "name": "artist",
+          "type": "string",
+          "required": false,
+          "description": "歌曲歌手"
+        },
+        {
+          "name": "melody_title",
+          "type": "string",
+          "required": false,
+          "description": "乐坊曲名"
+        },
+        {
+          "name": "melody_instrument",
+          "type": "string",
+          "required": false,
+          "description": "乐坊乐器"
+        },
+        {
+          "name": "melody_abc",
+          "type": "string",
+          "required": false,
+          "description": "完整 ABC 乐谱"
+        }
+      ]
+    }
+  ]
+}

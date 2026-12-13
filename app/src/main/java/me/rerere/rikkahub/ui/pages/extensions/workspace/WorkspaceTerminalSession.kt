@@ -22,6 +22,10 @@ import com.termux.view.TerminalViewClient
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.workspace.RootfsPatchOptions
 import me.rerere.workspace.RootfsPatcher
+import me.rerere.workspace.WorkspaceBindMount
+import me.rerere.workspace.isUsableRootfs
+import me.rerere.workspace.prootArgument
+import me.rerere.workspace.rootfsShell
 import java.io.File
 
 /**
@@ -45,6 +49,8 @@ internal fun createWorkspaceTerminalSession(
     context: Context,
     root: String,
     client: TerminalSessionClient,
+    mounts: List<WorkspaceBindMount>,
+    shellCompatibilityMode: Boolean,
 ): TerminalSession {
     val appContext = context.applicationContext
     val workspaceDir = File(File(appContext.filesDir, "workspaces"), root)
@@ -72,12 +78,17 @@ internal fun createWorkspaceTerminalSession(
         "-b",
         "${uploadDir.absolutePath}:$UPLOAD_DIR",
     )
+    mounts.forEach { mount ->
+        args += "-b"
+        args += mount.prootArgument()
+    }
     listOf("/dev", "/proc", "/sys").forEach { path ->
         if (File(path).exists()) {
             args += "-b"
             args += path
         }
     }
+    val shell = rootfsShell(linuxDir)
     args += listOf(
         "/usr/bin/env",
         "-i",
@@ -87,21 +98,23 @@ internal fun createWorkspaceTerminalSession(
         "LANG=C.UTF-8",
         "LC_ALL=C.UTF-8",
         "USER=root",
-        "SHELL=/bin/bash",
-        "/bin/bash",
+        "SHELL=$shell",
+        shell,
     )
 
-    val env = arrayOf(
+    val env = mutableListOf(
         "PROOT_LOADER=${loader.absolutePath}",
         "PROOT_TMP_DIR=${tempDir.absolutePath}",
         "TMPDIR=${tempDir.absolutePath}",
     )
 
+    if (shellCompatibilityMode) env += "PROOT_NO_SECCOMP=1"
+
     return TerminalSession(
         proot.absolutePath,
         filesDir.absolutePath,
         args.toTypedArray(),
-        env,
+        env.toTypedArray(),
         2_000,
         client,
     ).apply {
@@ -127,7 +140,7 @@ internal fun prepareWorkspaceTerminalSession(context: Context, root: String) {
 /** rootfs 是否已经安装好（有 /bin/sh），没装好就不允许进终端，直接提示去装 */
 internal fun workspaceRootfsReady(context: Context, root: String): Boolean {
     val linuxDir = File(File(File(context.applicationContext.filesDir, "workspaces"), root), "linux")
-    return linuxDir.isDirectory && File(linuxDir, "bin/sh").isFile
+    return isUsableRootfs(linuxDir)
 }
 
 /** TerminalSession 的回调：屏幕内容变化、session 结束、剪贴板复制/粘贴等 */

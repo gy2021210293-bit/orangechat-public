@@ -83,6 +83,7 @@ class MusicSessionManager(
     private var progressJob: Job? = null
     private var playbackJob: Job? = null
     private var isResuming: Boolean = false
+    private val listeningProgress = MusicListeningProgress()
 
     private data class PersistCommand(
         val targetAssistantId: String,
@@ -138,7 +139,7 @@ class MusicSessionManager(
             val oldAssistantId = activeAssistantId
             playbackJob?.cancel()
             val finalState = if (_state.value.playState != PlayState.STOPPED) {
-                context?.let { MusicPlayerService.stop(it) }
+                context?.let { MusicPlayerService.stop(it, MusicPlayerService.CLIENT_SHARED_LISTENING) }
                 progressJob?.cancel()
                 recordEvent("close", _state.value.lastActor, _state.value.currentSong)
                 _state.value.copy(playState = PlayState.STOPPED)
@@ -221,6 +222,8 @@ class MusicSessionManager(
     fun playDirect(song: NeteaseSong, actor: String = "user") {
         isResuming = false
         playbackJob?.cancel()
+        progressJob?.cancel()
+        val request = MusicPlayerService.reservePlaybackRequest()
         playbackJob = scope.launch {
             val currentState = _state.value
             val interruption = if (currentState.lane != PlaybackLane.DIRECT && currentState.currentSong != null) {
@@ -234,6 +237,7 @@ class MusicSessionManager(
                 currentState.interruption
             }
 
+            listeningProgress.start(song.id)
             _state.update {
                 it.copy(
                     currentSong = song,
@@ -248,13 +252,15 @@ class MusicSessionManager(
                 )
             }
 
-            startPlaybackInternal(song, actor)
+            startPlaybackInternal(song, actor, request)
         }
     }
 
     fun playFromLane(lane: PlaybackLane, index: Int, actor: String = "user") {
         isResuming = false
         playbackJob?.cancel()
+        progressJob?.cancel()
+        val request = MusicPlayerService.reservePlaybackRequest()
         playbackJob = scope.launch {
             val currentState = _state.value
             val targetSong = when (lane) {
@@ -268,6 +274,7 @@ class MusicSessionManager(
                 return@launch
             }
 
+            listeningProgress.start(targetSong.id)
             _state.update {
                 it.copy(
                     currentSong = targetSong,
@@ -284,7 +291,7 @@ class MusicSessionManager(
                 )
             }
 
-            startPlaybackInternal(targetSong, actor)
+            startPlaybackInternal(targetSong, actor, request)
         }
     }
 
@@ -399,7 +406,8 @@ class MusicSessionManager(
 
     fun pause() {
         isResuming = false
-        context?.let { MusicPlayerService.pause(it) }
+        listeningProgress.pause()
+        context?.let { MusicPlayerService.pause(it, MusicPlayerService.CLIENT_SHARED_LISTENING) }
         _state.update { it.copy(playState = PlayState.PAUSED) }
         recordEvent("pause", _state.value.lastActor, _state.value.currentSong)
         persistState()
@@ -409,7 +417,7 @@ class MusicSessionManager(
         val current = _state.value.currentSong
         if (current != null && _state.value.playState == PlayState.PAUSED) {
             isResuming = true
-            context?.let { MusicPlayerService.resume(it) }
+            context?.let { MusicPlayerService.resume(it, MusicPlayerService.CLIENT_SHARED_LISTENING) }
             _state.update { it.copy(playState = PlayState.BUFFERING) }
             persistState()
         } else if (current != null && _state.value.playState == PlayState.STOPPED) {
@@ -420,8 +428,9 @@ class MusicSessionManager(
 
     fun stop() {
         isResuming = false
+        listeningProgress.pause()
         playbackJob?.cancel()
-        context?.let { MusicPlayerService.stop(it) }
+        context?.let { MusicPlayerService.stop(it, MusicPlayerService.CLIENT_SHARED_LISTENING) }
         progressJob?.cancel()
         _state.update {
             it.copy(
@@ -434,7 +443,7 @@ class MusicSessionManager(
     }
 
     fun seekTo(positionMs: Long) {
-        context?.let { MusicPlayerService.seekTo(it, positionMs.toInt()) }
+        context?.let { MusicPlayerService.seekTo(it, positionMs.toInt(), MusicPlayerService.CLIENT_SHARED_LISTENING) }
         _state.update { it.copy(currentPositionMs = positionMs) }
         persistState()
     }
@@ -534,6 +543,7 @@ class MusicSessionManager(
 
     fun onPlaybackPaused() {
         isResuming = false
+        listeningProgress.pause()
         val current = _state.value
         if (current.playState == PlayState.PAUSED || current.playState == PlayState.STOPPED || current.currentSong == null) {
             return
@@ -545,6 +555,7 @@ class MusicSessionManager(
 
     fun onPlaybackStopped() {
         isResuming = false
+        listeningProgress.pause()
         if (_state.value.playState == PlayState.STOPPED) return
         progressJob?.cancel()
         _state.update {
@@ -573,7 +584,10 @@ class MusicSessionManager(
     private fun replayCurrentSong(song: NeteaseSong, actor: String) {
         isResuming = false
         playbackJob?.cancel()
+        progressJob?.cancel()
+        val request = MusicPlayerService.reservePlaybackRequest()
         playbackJob = scope.launch {
+            listeningProgress.start(song.id)
             _state.update {
                 it.copy(
                     currentSong = song,
@@ -585,19 +599,24 @@ class MusicSessionManager(
                     lyrics = null,
                 )
             }
-            startPlaybackInternal(song, actor)
+            startPlaybackInternal(song, actor, request)
         }
     }
 
-    private suspend fun startPlaybackInternal(song: NeteaseSong, actor: String) {
+    private suspend fun startPlaybackInternal(song: NeteaseSong, actor: String, request: Long) {
         try {
             val audioUrl = client.getPlayableUrl(song.id, _state.value.quality)
+            if (!MusicPlayerService.isLatestPlaybackRequest(request)) {
+                onPlaybackStopped()
+                return
+            }
             context?.let {
                 MusicPlayerService.playUri(
                     it,
                     audioUrl,
                     song.name,
                     song.artists,
+                    request = request,
                 )
             }
             persistState()
@@ -644,8 +663,16 @@ class MusicSessionManager(
                     _state.update {
                         it.copy(
                             currentPositionMs = pos,
-                            durationMs = if (dur > 0L) dur else it.durationMs,
+                            durationMs = if (dur > 0L) dur else (
+                                it.durationMs.takeIf { value -> value > 0L } ?: it.currentSong?.durationMs ?: 0L
+                            ),
                         )
+                    }
+                    val currentSong = _state.value.currentSong
+                    if (isServicePlaying && isShared && _state.value.playState == PlayState.PLAYING && currentSong != null &&
+                        listeningProgress.sample(currentSong.id, pos, _state.value.durationMs, System.nanoTime() / 1_000_000L)
+                    ) {
+                        recordEvent("qualified_listen", _state.value.lastActor, currentSong)
                     }
                 } else if (_state.value.playState == PlayState.STOPPED) {
                     break
@@ -720,5 +747,60 @@ class MusicSessionManager(
 
     private fun persistState() {
         persistStateForAssistant(activeAssistantId, _state.value)
+    }
+}
+
+internal class MusicListeningProgress {
+    private var songId: Long? = null
+    private var lastPositionMs: Long? = null
+    private var lastTimeMs: Long? = null
+    private val heardRanges = mutableListOf<LongRange>()
+    private var recorded = false
+
+    fun start(id: Long) {
+        songId = id
+        lastPositionMs = null
+        lastTimeMs = null
+        heardRanges.clear()
+        recorded = false
+    }
+
+    fun pause() {
+        lastPositionMs = null
+        lastTimeMs = null
+    }
+
+    fun sample(id: Long, positionMs: Long, durationMs: Long, timeMs: Long): Boolean {
+        if (id != songId || recorded) return false
+        val previousPosition = lastPositionMs
+        val previousTime = lastTimeMs
+        if (previousPosition != null && previousTime != null) {
+            val positionAdvance = positionMs - previousPosition
+            val elapsed = (timeMs - previousTime).coerceAtLeast(0L)
+            if (elapsed > 0L && positionAdvance > 0L && positionAdvance <= elapsed + 1_000L) {
+                heardRanges.add(previousPosition.coerceAtLeast(0L)..positionMs.coerceAtLeast(0L))
+                heardRanges.sortBy { it.first }
+                val merged = mutableListOf<LongRange>()
+                for (range in heardRanges) {
+                    val last = merged.lastOrNull()
+                    if (last != null && range.first <= last.last) {
+                        merged[merged.lastIndex] = last.first..maxOf(last.last, range.last)
+                    } else {
+                        merged.add(range)
+                    }
+                }
+                heardRanges.clear()
+                heardRanges.addAll(merged)
+            }
+        }
+        lastPositionMs = positionMs
+        lastTimeMs = timeMs
+        if (durationMs <= 0L) return false
+        val coveredMs = heardRanges.sumOf { range ->
+            (minOf(range.last, durationMs) - minOf(range.first, durationMs)).coerceAtLeast(0L)
+        }
+        if (coveredMs * 10 < durationMs * 7) return false
+        recorded = true
+        return true
     }
 }

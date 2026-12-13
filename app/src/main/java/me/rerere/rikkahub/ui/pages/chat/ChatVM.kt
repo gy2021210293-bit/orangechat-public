@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -79,6 +79,8 @@ class ChatVM(
         chatService
             .getProcessingStatusFlow(_conversationId)
 
+    internal val chatModelSelection = chatService.getChatModelSelection(_conversationId)
+
     val conversationJobs = chatService
         .getConversationJobs()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
@@ -118,6 +120,10 @@ class ChatVM(
 
     // 错误状态
     val errors: StateFlow<List<ChatError>> = chatService.errors
+
+    suspend fun recordCalendarDay(day: java.time.LocalDate) {
+        chatService.recordCalendarDay(_conversationId, day)
+    }
 
     fun dismissError(id: Uuid) = chatService.dismissError(id)
 
@@ -188,9 +194,7 @@ class ChatVM(
             conversationId = _conversationId,
             content = listOf(
                 createUserPatAssistantPart(
-                    assistantName = assistant.name,
                     assistantPatAction = assistant.patAction,
-                    assistantPatSuffix = assistant.patSuffix,
                 )
             ),
         )
@@ -202,6 +206,11 @@ class ChatVM(
         viewModelScope.launch {
             chatService.editMessage(_conversationId, messageId, parts)
         }
+    }
+
+    fun handleOmitToolInteractions(keepRecentGroups: Int): Job = viewModelScope.launch {
+        runCatching { chatService.omitToolInteractions(_conversationId, keepRecentGroups) }
+            .onFailure { chatService.addError(it, title = "省略工具结果失败") }
     }
 
     fun handleCompressContext(additionalPrompt: String, targetTokens: Int, keepRecentMessages: Int): Job {

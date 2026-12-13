@@ -78,10 +78,14 @@ android {
         // 避免 ~/.android/debug.keystore 因机器不同导致 adb install -r 覆盖安装失败（Failure [-99]）。
         // keystore 参数与 Android 默认 debug 签名一致：alias=androiddebugkey, password=android。
         getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            // 仓库不附带 debug.keystore 时回退到 Android 默认 debug 签名，便于克隆后直接构建。
+            val sharedDebugKeystore = file("debug.keystore")
+            if (sharedDebugKeystore.exists()) {
+                storeFile = sharedDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
     }
 
@@ -141,6 +145,7 @@ android {
         unitTests.isReturnDefaultValues = true
     }
     packaging {
+        resources.excludes += "META-INF/INDEX.LIST"
         jniLibs {
             useLegacyPackaging = true
             pickFirsts += "lib/*/libtermux.so"
@@ -200,6 +205,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("cn.6tail:lunar:1.7.7")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.process)
@@ -272,9 +278,6 @@ dependencies {
     implementation(libs.ktor.server.websockets)
     implementation(libs.ktor.server.cio)
     implementation(libs.ktor.server.core)
-
-    // ucrop
-    implementation(libs.ucrop)
 
     // pebble (template engine)
     implementation(libs.pebble)
@@ -372,6 +375,8 @@ dependencies {
 
     // tests
     testImplementation(libs.junit)
+    testImplementation("io.mockk:mockk:1.13.17")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

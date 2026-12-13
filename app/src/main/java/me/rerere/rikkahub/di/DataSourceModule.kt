@@ -10,6 +10,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import android.content.Context
+import me.rerere.rikkahub.data.sync.LocalBackup
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.http.HttpHeaders
@@ -24,6 +25,7 @@ import me.rerere.rikkahub.data.ai.AIRequestInterceptor
 import me.rerere.rikkahub.data.ai.RequestLoggingInterceptor
 import me.rerere.rikkahub.data.ai.transformers.AssistantTemplateLoader
 import me.rerere.rikkahub.data.ai.GenerationHandler
+import me.rerere.rikkahub.data.ai.UsageRecorder
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.api.RikkaHubAPI
 import me.rerere.rikkahub.data.api.SponsorAPI
@@ -58,12 +60,31 @@ import me.rerere.rikkahub.data.db.migrations.Migration_41_42
 import me.rerere.rikkahub.data.db.migrations.Migration_42_43
 import me.rerere.rikkahub.data.db.migrations.Migration_43_44
 import me.rerere.rikkahub.data.db.migrations.Migration_45_46
+import me.rerere.rikkahub.data.db.migrations.Migration_46_47
+import me.rerere.rikkahub.data.db.migrations.Migration_47_48
+import me.rerere.rikkahub.data.db.migrations.Migration_48_49
+import me.rerere.rikkahub.data.db.migrations.Migration_49_50
+import me.rerere.rikkahub.data.db.migrations.Migration_50_51
+import me.rerere.rikkahub.data.db.migrations.Migration_51_52
+import me.rerere.rikkahub.data.db.migrations.Migration_52_53
+import me.rerere.rikkahub.data.db.migrations.Migration_53_54
+import me.rerere.rikkahub.data.db.migrations.Migration_54_55
+import me.rerere.rikkahub.data.db.migrations.Migration_55_56
+import me.rerere.rikkahub.data.db.migrations.Migration_56_57
+import me.rerere.rikkahub.data.db.migrations.Migration_57_58
+import me.rerere.rikkahub.data.db.migrations.Migration_58_59
+import me.rerere.rikkahub.data.db.migrations.Migration_59_60
+import me.rerere.rikkahub.data.db.migrations.Migration_60_61
+import me.rerere.rikkahub.data.db.migrations.Migration_61_62
+import me.rerere.rikkahub.data.db.migrations.Migration_62_63
+import me.rerere.rikkahub.data.db.migrations.Migration_63_64
 import me.rerere.rikkahub.data.ai.affect.AffectiveRepository
 import me.rerere.rikkahub.data.ai.affect.JevEventClassifier
 import me.rerere.rikkahub.data.ai.desire.DesireRepository
 import me.rerere.rikkahub.data.memory.v1.MemoryRepositoryV1
 import me.rerere.rikkahub.data.memory.v1.MemoryEmbeddingService
 import me.rerere.rikkahub.data.memory.v1.MemoryRecallService
+import me.rerere.rikkahub.data.memory.v1.ManualMemoryConsolidation
 import me.rerere.rikkahub.data.memory.v1.MemoryConsolidationService
 import me.rerere.rikkahub.data.memory.v1.MemoryMetabolismInspector
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -90,72 +111,16 @@ val dataSourceModule = module {
         SettingsStore(context = get(), scope = get())
     }
 
-    single { StickerRepository(settingsStore = get()) }
+    single(createdAtStart = true) {
+        StickerRepository(settingsStore = get(), context = get(), providerManager = get(), usageRecorder = get())
+    }
 
     single {
         val context: Context = get()
-        Room.databaseBuilder(context, AppDatabase::class.java, "rikka_hub")
-            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-            .addMigrations(Migration_6_7, Migration_11_12, Migration_13_14, Migration_14_15, Migration_15_16, Migration_19_20, Migration_20_21, Migration_21_22, Migration_23_24, Migration_24_25, Migration_25_26, Migration_29_30, Migration_30_31, Migration_31_32, Migration_32_33, Migration_33_34, Migration_34_35, Migration_35_36, Migration_36_37, Migration_37_38, Migration_38_39, Migration_39_40, Migration_40_41, Migration_41_42, Migration_42_43, Migration_43_44, Migration_45_46)
-            .addCallback(object : RoomDatabase.Callback() {
-                override fun onOpen(db: SupportSQLiteDatabase) {
-                    val dictDir = SimpleDictManager.extractDict(context)
-                    val cursor = db.query("SELECT jieba_dict(?)", arrayOf(dictDir.absolutePath))
-                    cursor.use {
-                        if (it.moveToFirst()) {
-                            val result = it.getString(0)
-                            val success = result?.trimEnd('/') == dictDir.absolutePath.trimEnd('/')
-                            if (!success) {
-                                android.util.Log.e(
-                                    "DataSourceModule",
-                                    "jieba_dict failed: $result, path=${dictDir.absolutePath}"
-                                )
-                            }
-                        }
-                    }
-                    db.execSQL(
-                        """
-                        CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
-                            text,
-                            node_id UNINDEXED,
-                            message_id UNINDEXED,
-                            conversation_id UNINDEXED,
-                            title UNINDEXED,
-                            update_at UNINDEXED,
-                            tokenize = 'simple'
-                        )
-                        """.trimIndent()
-                    )
-                    db.execSQL(
-                        """
-                        CREATE VIRTUAL TABLE IF NOT EXISTS memory_card_fts USING fts5(
-                            content,
-                            card_id UNINDEXED,
-                            owner_type UNINDEXED,
-                            owner_id UNINDEXED,
-                            category UNINDEXED,
-                            fact_key UNINDEXED,
-                            tokenize = 'simple'
-                        )
-                        """.trimIndent()
-                    )
-                }
-            })
-            .openHelperFactory(
-                RequerySQLiteOpenHelperFactory(
-                    listOf(
-                RequerySQLiteOpenHelperFactory.ConfigurationOptions { options ->
-                    options.customExtensions.add(
-                        SQLiteCustomExtension(
-                            context.applicationInfo.nativeLibraryDir + "/libsimple",
-                            null
-                        )
-                    )
-                    options
-                }
-            )))
-            .build()
+        openAppDatabase(context)
     }
+
+    single { LocalBackup(get(), get(), get(), get()) }
 
     single {
         AssistantTemplateLoader(settingsStore = get())
@@ -188,6 +153,12 @@ val dataSourceModule = module {
     }
 
     single {
+        get<AppDatabase>().usageRecordDao()
+    }
+
+    single { UsageRecorder() }
+
+    single {
         get<AppDatabase>().managedFileDao()
     }
 
@@ -204,7 +175,12 @@ val dataSourceModule = module {
     }
 
     single {
-        MemoryRepositoryV1(database = get(), dao = get())
+        MemoryRepositoryV1(
+            database = get(),
+            dao = get(),
+            memoryImageDao = get<AppDatabase>().memoryImageDao(),
+            imageFilesDirectory = get<android.content.Context>().filesDir,
+        )
     }
 
     single {
@@ -235,7 +211,8 @@ val dataSourceModule = module {
             settingsStore = get(),
             embeddingService = get(),
             metabolismInspector = get(),
-            desireRepository = get(),
+            memoryImageService = get(),
+            usageRecorder = get(),
         ).apply {
             onDailyNoteCreated = { assistantId, memoryDate ->
                 val desireRepo = getKoin().getOrNull<DesireRepository>()
@@ -251,6 +228,8 @@ val dataSourceModule = module {
             }
         }
     }
+
+    single { ManualMemoryConsolidation(get<MemoryConsolidationService>()::consolidateDate) }
 
     single {
         get<AppDatabase>().workspaceDao()
@@ -289,6 +268,7 @@ val dataSourceModule = module {
             context = get(),
             settingsStore = get(),
             desireRepository = get(),
+            workflowRepository = get(),
         )
     }
 
@@ -323,6 +303,11 @@ val dataSourceModule = module {
             affectiveRepository = get(),
             musicDao = getOrNull(),
             musicSessionManager = getOrNull(),
+            periodRepository = getOrNull(),
+            stickerRepository = get(),
+            insightPoolService = getOrNull(),
+            usageRecorder = get(),
+            chatImageAssetService = getOrNull(),
         )
     }
 
@@ -403,7 +388,8 @@ val dataSourceModule = module {
             json = get(),
             context = get(),
             httpClient = get(),
-            pluginRepository = get()
+            pluginRepository = get(),
+            memoryImageService = get(),
         )
     }
 
@@ -442,3 +428,66 @@ val dataSourceModule = module {
         get<Retrofit>().create(RikkaHubAPI::class.java)
     }
 }
+
+internal fun openAppDatabase(context: Context, name: String = "rikka_hub"): AppDatabase =
+    Room.databaseBuilder(context, AppDatabase::class.java, name)
+        .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+        .addMigrations(Migration_6_7, Migration_11_12, Migration_13_14, Migration_14_15, Migration_15_16, Migration_19_20, Migration_20_21, Migration_21_22, Migration_23_24, Migration_24_25, Migration_25_26, Migration_29_30, Migration_30_31, Migration_31_32, Migration_32_33, Migration_33_34, Migration_34_35, Migration_35_36, Migration_36_37, Migration_37_38, Migration_38_39, Migration_39_40, Migration_40_41, Migration_41_42, Migration_42_43, Migration_43_44, Migration_45_46, Migration_46_47, Migration_47_48, Migration_48_49, Migration_49_50, Migration_50_51, Migration_51_52, Migration_52_53, Migration_53_54, Migration_54_55, Migration_55_56, Migration_56_57, Migration_57_58, Migration_58_59, Migration_59_60, Migration_60_61, Migration_61_62, Migration_62_63, Migration_63_64)
+        .addCallback(object : RoomDatabase.Callback() {
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                val dictDir = SimpleDictManager.extractDict(context)
+                val cursor = db.query("SELECT jieba_dict(?)", arrayOf(dictDir.absolutePath))
+                cursor.use {
+                    if (it.moveToFirst()) {
+                        val result = it.getString(0)
+                        val success = result?.trimEnd('/') == dictDir.absolutePath.trimEnd('/')
+                        if (!success) {
+                            android.util.Log.e(
+                                "DataSourceModule",
+                                "jieba_dict failed: $result, path=${dictDir.absolutePath}"
+                            )
+                        }
+                    }
+                }
+                db.execSQL(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
+                        text,
+                        node_id UNINDEXED,
+                        message_id UNINDEXED,
+                        conversation_id UNINDEXED,
+                        title UNINDEXED,
+                        update_at UNINDEXED,
+                        tokenize = 'simple'
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS memory_card_fts USING fts5(
+                        content,
+                        card_id UNINDEXED,
+                        owner_type UNINDEXED,
+                        owner_id UNINDEXED,
+                        category UNINDEXED,
+                        fact_key UNINDEXED,
+                        tokenize = 'simple'
+                    )
+                    """.trimIndent()
+                )
+            }
+        })
+        .openHelperFactory(
+            RequerySQLiteOpenHelperFactory(
+                listOf(
+            RequerySQLiteOpenHelperFactory.ConfigurationOptions { options ->
+                options.customExtensions.add(
+                    SQLiteCustomExtension(
+                        context.applicationInfo.nativeLibraryDir + "/libsimple",
+                        null
+                    )
+                )
+                options
+            }
+        )))
+        .build()

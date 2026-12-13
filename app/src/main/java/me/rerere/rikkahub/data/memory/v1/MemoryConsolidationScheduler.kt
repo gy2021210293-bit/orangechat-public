@@ -100,7 +100,9 @@ object MemoryConsolidationScheduler {
                     val yesterdayRun = repository.getConsolidationRun(asstId, yesterday)
                     val needsYesterdayCompensation = yesterdayRun == null ||
                         yesterdayRun.status == MemoryConstants.RUN_STATUS_PENDING ||
-                        (yesterdayRun.status == MemoryConstants.RUN_STATUS_FAILED && yesterdayRun.attemptCount < 3)
+                        (yesterdayRun.status == MemoryConstants.RUN_STATUS_FAILED &&
+                            yesterdayRun.attemptCount < 3 &&
+                            yesterdayRun.errorCode != "STEP_RETRY_EXHAUSTED")
                     if (needsYesterdayCompensation) {
                         Log.i(TAG, "Compensation: consolidating yesterday ($yesterday) for assistant ${assistant.name}")
                         consolidationService.consolidateDate(
@@ -125,7 +127,7 @@ object MemoryConsolidationScheduler {
                         }
                     }
 
-                    // 3. 检查是否有历史未超限的失败任务 (FAILED 且 attemptCount < 3)，即使错过了昨日也能被拉起重试
+                    // 3. 检查仍可自动补偿的历史失败任务；单步解析重试耗尽的任务保留给用户查看，不再自动重跑
                     val failedRuns = repository.getFailedRuns(MemoryConstants.OWNER_TYPE_ASSISTANT, asstId, maxAttempts = 3)
                     for (failed in failedRuns) {
                         if (failed.memoryDate != yesterday) {

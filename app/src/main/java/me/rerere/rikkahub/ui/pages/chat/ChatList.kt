@@ -1,10 +1,12 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
  */
 
 package me.rerere.rikkahub.ui.pages.chat
+
+import me.rerere.rikkahub.data.ai.tools.isExpiredInsightEvent
 
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Tick01
@@ -85,6 +87,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceAtLeast
 import androidx.compose.ui.zIndex
@@ -95,6 +98,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
@@ -103,12 +107,16 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.message.ChatMessage
+import me.rerere.rikkahub.ui.components.message.radioRecordingOrNull
+import me.rerere.rikkahub.ui.components.message.supersededRadioRecordings
 import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.components.ui.ListSelectableItem
 import me.rerere.rikkahub.ui.components.ui.RabbitLoadingIndicator
 import me.rerere.rikkahub.ui.components.ui.Tooltip
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
+import me.rerere.rikkahub.ui.theme.ProvideChatFontScale
 import me.rerere.rikkahub.utils.plus
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
 
@@ -144,51 +152,61 @@ fun ChatList(
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     onPatAssistant: (() -> Unit)? = null,
     onGeneratedImageRetry: (UIMessage) -> Unit = {},
+    onOpenInsightBatch: (String?) -> Unit = {},
+    bubbleSpacing: Dp? = null,
 ) {
-    AnimatedContent(
-        targetState = previewMode,
-        label = "ChatListMode",
-        transitionSpec = {
-            (fadeIn() + scaleIn(initialScale = 0.8f) togetherWith fadeOut() + scaleOut(targetScale = 0.8f))
-        }
-    ) { target ->
-        if (target) {
-            ChatListPreview(
-                innerPadding = innerPadding,
-                conversation = conversation,
-                settings = settings,
-                hazeState = hazeState,
-                onJumpToMessage = onJumpToMessage,
-                animatedVisibilityScope = this@AnimatedContent,
-            )
-        } else {
-            ChatListNormal(
-                innerPadding = innerPadding,
-                conversation = conversation,
-                state = state,
-                loading = loading,
-                processingStatus = processingStatus,
-                settings = settings,
-                hazeState = hazeState,
-                errors = errors,
-                onDismissError = onDismissError,
-                onClearAllErrors = onClearAllErrors,
-                onRegenerate = onRegenerate,
-                onEdit = onEdit,
-                onForkMessage = onForkMessage,
-                onDelete = onDelete,
-                onUpdateMessage = onUpdateMessage,
-                onClickSuggestion = onClickSuggestion,
-                onTranslate = onTranslate,
-                onClearTranslation = onClearTranslation,
-                animatedVisibilityScope = this@AnimatedContent,
-                onToolApproval = onToolApproval,
-                onToolAnswer = onToolAnswer,
-                onToggleFavorite = onToggleFavorite,
-                onConversationSystemPromptChange = onConversationSystemPromptChange,
-                onPatAssistant = onPatAssistant,
-                onGeneratedImageRetry = onGeneratedImageRetry,
-            )
+    ProvideChatFontScale(
+            ratio = settings.displaySetting.fontSizeRatio,
+            font = settings.displaySetting.chatFontFamily,
+            fontPath = settings.displaySetting.customFontPath,
+        ) {
+        AnimatedContent(
+            targetState = previewMode,
+            label = "ChatListMode",
+            transitionSpec = {
+                (fadeIn() + scaleIn(initialScale = 0.8f) togetherWith fadeOut() + scaleOut(targetScale = 0.8f))
+            }
+        ) { target ->
+            if (target) {
+                ChatListPreview(
+                    innerPadding = innerPadding,
+                    conversation = conversation,
+                    settings = settings,
+                    hazeState = hazeState,
+                    onJumpToMessage = onJumpToMessage,
+                    animatedVisibilityScope = this@AnimatedContent,
+                )
+            } else {
+                ChatListNormal(
+                    innerPadding = innerPadding,
+                    conversation = conversation,
+                    state = state,
+                    loading = loading,
+                    processingStatus = processingStatus,
+                    settings = settings,
+                    hazeState = hazeState,
+                    errors = errors,
+                    onDismissError = onDismissError,
+                    onClearAllErrors = onClearAllErrors,
+                    onRegenerate = onRegenerate,
+                    onEdit = onEdit,
+                    onForkMessage = onForkMessage,
+                    onDelete = onDelete,
+                    onUpdateMessage = onUpdateMessage,
+                    onClickSuggestion = onClickSuggestion,
+                    onTranslate = onTranslate,
+                    onClearTranslation = onClearTranslation,
+                    animatedVisibilityScope = this@AnimatedContent,
+                    onToolApproval = onToolApproval,
+                    onToolAnswer = onToolAnswer,
+                    onToggleFavorite = onToggleFavorite,
+                    onConversationSystemPromptChange = onConversationSystemPromptChange,
+                    onPatAssistant = onPatAssistant,
+                    onGeneratedImageRetry = onGeneratedImageRetry,
+                    onOpenInsightBatch = onOpenInsightBatch,
+                    bubbleSpacing = bubbleSpacing,
+                )
+            }
         }
     }
 }
@@ -220,6 +238,8 @@ private fun ChatListNormal(
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     onPatAssistant: (() -> Unit)? = null,
     onGeneratedImageRetry: (UIMessage) -> Unit = {},
+    onOpenInsightBatch: (String?) -> Unit = {},
+    bubbleSpacing: Dp?,
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
@@ -309,26 +329,56 @@ private fun ChatListNormal(
             conversation.messageNodes.filter { node ->
                 val msg = node.currentMessage
                 val text = msg.toText().trim()
-                !(msg.role == MessageRole.ASSISTANT && text == "[SKIP]") &&
+                !msg.isExpiredInsightEvent(7) && !(msg.role == MessageRole.ASSISTANT && text == "[SKIP]") &&
                 !(msg.role == MessageRole.USER && text.contains("[主动消息上下文]"))
             }
         }
 
+        val supersededRadioIds = remember(displayNodes) {
+            val recordings = displayNodes.asSequence()
+                .map { it.currentMessage }
+                .filter { it.role == MessageRole.ASSISTANT }
+                .flatMap { it.parts.asSequence().filterIsInstance<UIMessagePart.Tool>() }
+                .mapNotNull { it.radioRecordingOrNull() }
+                .toList()
+            supersededRadioRecordings(recordings)
+        }
+
         LazyColumn(
             state = state,
-            contentPadding = PaddingValues(16.dp) + PaddingValues(bottom = 32.dp + innerPadding.calculateBottomPadding()),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp + innerPadding.calculateTopPadding(),
+                bottom = 32.dp + innerPadding.calculateBottomPadding(),
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(bubbleSpacing ?: 12.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(state = hazeState)
-                .padding(top = innerPadding.calculateTopPadding()),
+                .hazeSource(state = hazeState, zIndex = 1f),
         ) {
             itemsIndexed(
                 items = displayNodes,
                 key = { index, item -> item.id },
             ) { index, node ->
                 Column {
+                    val messageDate = node.currentMessage.createdAt.date
+                    val previousMessageDate = displayNodes.getOrNull(index - 1)?.currentMessage?.createdAt?.date
+                    if (messageDate != previousMessageDate) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = messageDate.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     ListSelectableItem(
                         key = node.id,
                         onSelectChange = {
@@ -344,7 +394,9 @@ private fun ChatListNormal(
                         ChatMessage(
                             node = node,
                             model = node.currentMessage.modelId?.let { settings.findModelById(it) },
-                            assistant = settings.getAssistantById(conversation.assistantId),
+                            assistant = settings.getAssistantById(conversation.assistantId)?.let { base ->
+                                conversation.workspaceId?.let { wsId -> base.copy(workspaceId = wsId) } ?: base
+                            },
                             loading = loading && index == displayNodes.lastIndex,
                             onRegenerate = {
                                 onRegenerate(node.currentMessage)
@@ -377,7 +429,10 @@ private fun ChatListNormal(
                             onToolAnswer = onToolAnswer,
                             onPatAssistant = onPatAssistant,
                             onGeneratedImageRetry = { onGeneratedImageRetry(node.currentMessage) },
+                            onOpenInsightBatch = onOpenInsightBatch,
                             lastMessage = index == displayNodes.lastIndex,
+                            supersededRadioIds = supersededRadioIds,
+                            bubbleSpacing = bubbleSpacing,
                         )
                     }
                 }

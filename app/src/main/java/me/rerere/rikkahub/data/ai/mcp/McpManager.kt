@@ -68,6 +68,9 @@ private const val MAX_RECONNECT_ATTEMPTS = 5
 private const val BASE_RECONNECT_DELAY_MS = 1000L
 private const val MAX_RECONNECT_DELAY_MS = 30000L
 
+internal fun mcpToolArguments(args: JsonObject): JsonObject =
+    JsonObject(args.filterKeys { it != "_tool_call_id" })
+
 // OAuth 相关常量
 private const val TOKEN_REFRESH_LEEWAY_MS = 60_000L // 令牌到期前 60s 视为需要刷新
 private val OAUTH_CALLBACK_TIMEOUT = 5.minutes
@@ -176,14 +179,15 @@ class McpManager(
             client = newEntry.second
             config = newEntry.first
         }
-        Log.i(TAG, "callTool: $toolName / $args (server: ${config.commonOptions.name})")
+        val toolArguments = mcpToolArguments(args)
+        Log.i(TAG, "callTool: $toolName / $toolArguments (server: ${config.commonOptions.name})")
 
         if (client.transport == null) client.connect(getTransport(config))
         val result = client.callTool(
             request = CallToolRequest(
                 params = CallToolRequestParams(
                     name = toolName,
-                    arguments = args,
+                    arguments = toolArguments,
                 ),
             ),
             options = RequestOptions(timeout = 120.seconds),

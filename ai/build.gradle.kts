@@ -39,6 +39,10 @@ android {
     buildFeatures {
         compose = true
     }
+    testOptions {
+        // 与 app 模块一致: JVM 单测中 android.util.Log 等框架方法返回默认值而不是抛异常
+        unitTests.isReturnDefaultValues = true
+    }
 //    externalNativeBuild {
 //        cmake {
 //            path = file("src/main/cpp/CMakeLists.txt")

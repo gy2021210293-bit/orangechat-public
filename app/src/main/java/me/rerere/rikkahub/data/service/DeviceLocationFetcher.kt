@@ -12,6 +12,8 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
+import android.os.Looper
+import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -46,8 +48,7 @@ internal object DeviceLocationFetcher {
             ?: return@withContext null
 
         val cached = getCachedLocation(lm)
-        val now = System.currentTimeMillis()
-        val cachedAge = cached?.let { now - it.time }
+        val cachedAge = cached?.let(::ageMs)
 
         if (cached != null && cachedAge != null && cachedAge <= MAX_FRESH_AGE_MS) {
             return@withContext FetchedLocation(cached, isFresh = true, ageMs = cachedAge)
@@ -57,7 +58,7 @@ internal object DeviceLocationFetcher {
         // 而不是只挑一个 provider 死等，避免室内/GPS信号差场景下白白等满超时。
         val fresh = requestFreshLocationRacing(lm)
         if (fresh != null) {
-            return@withContext FetchedLocation(fresh, isFresh = true, ageMs = 0L)
+            return@withContext FetchedLocation(fresh, isFresh = true, ageMs = ageMs(fresh))
         }
 
         // 新定位彻底失败：如果确实没有任何缓存，返回 null；
@@ -70,12 +71,15 @@ internal object DeviceLocationFetcher {
         null
     }
 
+    private fun ageMs(location: Location): Long =
+        ((SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000).coerceAtLeast(0L)
+
     @SuppressLint("MissingPermission")
     private fun getCachedLocation(lm: LocationManager): Location? {
         return try {
             val providers = lm.getProviders(true)
             providers.mapNotNull { lm.getLastKnownLocation(it) }
-                .minByOrNull { it.accuracy }
+                .maxByOrNull { it.elapsedRealtimeNanos }
         } catch (e: Exception) {
             android.util.Log.e("DeviceLocationFetcher", "getCachedLocation failed", e)
             null
@@ -125,6 +129,7 @@ internal object DeviceLocationFetcher {
                 suspendCancellableCoroutine<Location?> { cont ->
                     val listener = object : LocationListener {
                         override fun onLocationChanged(location: Location) {
+                            if (ageMs(location) > MAX_FRESH_AGE_MS) return
                             lm.removeUpdates(this)
                             if (cont.isActive) cont.resume(location)
                         }
@@ -149,7 +154,7 @@ internal object DeviceLocationFetcher {
                     }
 
                     try {
-                        lm.requestLocationUpdates(provider, 0L, 0f, listener)
+                        lm.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
                     } catch (e: Exception) {
                         android.util.Log.e("DeviceLocationFetcher", "requestLocationUpdates failed, provider=$provider", e)
                         if (cont.isActive) cont.resume(null)

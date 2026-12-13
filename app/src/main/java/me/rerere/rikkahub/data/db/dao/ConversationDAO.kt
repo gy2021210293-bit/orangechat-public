@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -90,8 +90,14 @@ interface ConversationDAO {
     @Query("UPDATE conversationentity SET folder_id = :folderId WHERE id = :id")
     suspend fun updateFolderId(id: String, folderId: String)
 
+    @Query("UPDATE conversationentity SET workspace_id = :workspaceId, workspace_cwd = :cwd WHERE id = :id")
+    suspend fun updateWorkspace(id: String, workspaceId: String?, cwd: String?)
+
     @Query("UPDATE conversationentity SET folder_id = '' WHERE folder_id = :folderId")
     suspend fun clearFolder(folderId: String)
+
+    @Query("UPDATE conversationentity SET update_at = :updateAt WHERE id = :id")
+    suspend fun updateUpdateAt(id: String, updateAt: Long)
 
     @Query("SELECT COUNT(*) FROM conversationentity")
     suspend fun countAll(): Int

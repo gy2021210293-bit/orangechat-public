@@ -173,8 +173,9 @@ fun Context.exportImage(
 fun Context.exportImageFile(
     activity: Activity,
     file: File,
-    fileName: String = "RikkaHub_${System.currentTimeMillis()}.png"
-) {
+    fileName: String = "RikkaHub_${System.currentTimeMillis()}.png",
+    mimeType: String = "image/png",
+): Boolean {
     // 检查存储权限（Android 9及以下需要）
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -185,25 +186,29 @@ fun Context.exportImageFile(
                 arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
                 1
             )
-            return
+            return false
         }
     }
 
     // 保存到相册
-    var outputStream: OutputStream? = null
-    try {
+    var pendingUri: Uri? = null
+    return try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             // Android 10及以上使用MediaStore API
             val contentValues = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
-            uri?.let {
-                outputStream = contentResolver.openOutputStream(it)
-                file.inputStream().copyTo(outputStream!!)
-            }
+            val uri = checkNotNull(contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues))
+            pendingUri = uri
+            val output = checkNotNull(contentResolver.openOutputStream(uri))
+            output.use { stream -> file.inputStream().use { it.copyTo(stream) } }
+            contentValues.clear()
+            contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            check(contentResolver.update(uri, contentValues, null, null) == 1)
+            pendingUri = null
         } else {
             // Android 9及以下直接写入文件
             val imagesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
@@ -216,9 +221,10 @@ fun Context.exportImageFile(
             sendBroadcast(mediaScanIntent)
         }
         Log.i(TAG, "Image file saved successfully: $fileName")
+        true
     } catch (e: Exception) {
+        pendingUri?.let { runCatching { contentResolver.delete(it, null, null) } }
         Log.e(TAG, "Failed to save image file", e)
-    } finally {
-        outputStream?.close()
+        false
     }
 }

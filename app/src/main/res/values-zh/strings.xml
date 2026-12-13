@@ -146,7 +146,7 @@
   <string name="assistant_page_template_variables_label">变量:</string>
   <string name="assistant_page_thinking_budget">思考预算</string>
   <string name="assistant_page_time_reminder">时间提醒</string>
-  <string name="assistant_page_time_reminder_desc">在间隔较大的消息前自动插入时间提醒，帮助 AI 理解对话间隔</string>
+  <string name="assistant_page_time_reminder_desc">保留较长间隔的时间提醒，并在聊天历史的每天首条消息前标注日期，帮助 AI 区分跨天对话</string>
   <string name="assistant_page_title">助手设置</string>
   <string name="assistant_page_top_p">Top P</string>
   <string name="assistant_page_top_p_value">Top P: %s</string>
@@ -157,6 +157,10 @@
   <string name="assistant_page_split_bubble_by_line_desc">将助手回复按模型自己写的换行拆分成多个独立气泡发送</string>
   <string name="assistant_page_split_user_bubble_by_line_title">用户消息按行拆分气泡</string>
   <string name="assistant_page_split_user_bubble_by_line_desc">将你发送的消息按换行拆分成多个独立气泡显示</string>
+  <string name="assistant_page_tool_result_keep_recent">工具返回历史</string>
+  <string name="assistant_page_tool_result_keep_recent_desc">较早的工具返回会分批从模型上下文中省略，聊天记录仍保留完整结果。</string>
+  <string name="assistant_page_tool_result_keep_all">保留全部</string>
+  <string name="assistant_page_tool_result_keep_count">保留最近 %1$d 条消息的完整返回</string>
   <string name="audio">音频</string>
   <string name="avatar_cancel">取消</string>
   <string name="avatar_change_avatar">更换头像</string>
@@ -178,12 +182,13 @@
   <string name="backup_page_delete">删除</string>
   <string name="backup_page_delete_failed">删除失败: %s</string>
   <string name="backup_page_delete_success">删除成功</string>
-  <string name="backup_page_export_desc">导出APP数据为文件</string>
+  <string name="backup_page_export_desc">导出聊天及内置功能数据，不含插件数据。</string>
   <string name="backup_page_exporting">正在导出...</string>
   <string name="backup_page_files">文件</string>
   <string name="backup_page_import_chatbox_desc">导入 ChatBox 提供商配置和完整聊天记录</string>
   <string name="backup_page_import_cherry_studio_desc">导入Cherry Studio提供商配置</string>
-  <string name="backup_page_import_desc">导入本地备份文件</string>
+  <string name="backup_page_import_desc">导入后重启应用，用备份替换内置功能数据。</string>
+  <string name="backup_page_local_restore_rolled_back">备份恢复失败，已保留原有数据。</string>
   <string name="backup_page_import_export">本地</string>
   <string name="backup_page_import_from_chatbox">从ChatBox导入</string>
   <string name="backup_page_import_from_cherry_studio">从Cherry Studio导入</string>
@@ -559,6 +564,7 @@
   <string name="reasoning_picker_hint">并非所有模型都支持深度调整。请参考模型和提供商文档。</string>
   <string name="reasoning_picker_title">调整模型思考深度</string>
   <string name="reasoning_xhigh">超高</string>
+  <string name="reasoning_max">最大</string>
   <string name="regenerate">重新生成</string>
   <string name="regenerate_confirm_message">确定要重新生成此消息吗？</string>
   <string name="render_with_webview">网页视图渲染</string>
@@ -603,6 +609,8 @@
   <string name="search_page_rebuild_index_desc">这将清除现有索引并重新扫描所有聊天记录。消息越多，耗时越长。是否继续？</string>
   <string name="search_page_rebuilding">正在重建索引 (%1$d / %2$d)…</string>
   <string name="search_page_rebuilding_simple">正在重建索引…</string>
+  <string name="search_page_scope_current_assistant">当前助手</string>
+  <string name="search_page_scope_all_assistants">所有助手</string>
   <string name="search_page_title">搜索消息</string>
   <string name="search_page_untitled">无标题</string>
   <string name="search_picker_title">搜索设置</string>
@@ -762,7 +770,7 @@
   <string name="setting_model_page_chat_model_desc">全局默认的聊天模型</string>
   <string name="setting_model_page_compress_model">压缩模型</string>
   <string name="setting_model_page_compress_model_desc">用于压缩对话历史的模型</string>
-  <string name="setting_model_page_compress_prompt_vars">变量：{content}、{target_tokens}、{additional_context}</string>
+  <string name="setting_model_page_compress_prompt_vars">变量：{content}、{target_tokens}、{additional_context}、{previous_summary}</string>
   <string name="setting_model_page_ocr_model">OCR 模型</string>
   <string name="setting_model_page_ocr_model_desc">用于图像光学字符识别的模型</string>
   <string name="setting_model_page_ocr_prompt_vars">变量：图像数据：{images}</string>
@@ -1037,6 +1045,28 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="stats_page_heatmap_less">少</string>
   <string name="stats_page_heatmap_more">多</string>
   <string name="stats_page_heatmap_title">聊天热力图</string>
+  <string name="stats_page_usage_title">Token 用量</string>
+  <string name="stats_page_range_7d">7 天</string>
+  <string name="stats_page_range_30d">30 天</string>
+  <string name="stats_page_range_90d">90 天</string>
+  <string name="stats_page_range_all">全部</string>
+  <string name="stats_page_cache_hit_rate">缓存命中率</string>
+  <string name="stats_page_usage_daily">每日用量</string>
+  <string name="stats_page_usage_monthly">每月用量</string>
+  <string name="stats_page_usage_period_total">本期总计</string>
+  <string name="stats_page_by_model">按模型</string>
+  <string name="stats_page_by_source">按来源</string>
+  <string name="stats_page_other">其他</string>
+  <string name="stats_page_unknown_model">未知模型</string>
+  <string name="stats_page_no_usage">此期间无 Token 使用量</string>
+  <string name="stats_page_source_chat">聊天</string>
+  <string name="stats_page_source_compression">压缩</string>
+  <string name="stats_page_source_title">标题</string>
+  <string name="stats_page_source_suggestion">建议</string>
+  <string name="stats_page_source_translation">翻译</string>
+  <string name="stats_page_source_memory">记忆</string>
+  <string name="stats_page_source_ocr">OCR</string>
+  <string name="stats_page_source_proactive">主动消息</string>
   <string name="stats_page_input_tokens">输入 Token</string>
   <string name="stats_page_launch_count">应用启动次数</string>
   <string name="stats_page_output_tokens">输出 Token</string>
@@ -1228,4 +1258,10 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
 
   <string name="plugin_security_banner">⚠ 插件可执行网络请求并访问您已授权的系统数据。请仅从可信来源安装插件。</string>
   <string name="web_server_security_warning_no_jwt">⚠ 未启用 JWT 鉴权或密码为空。当前任何可访问该地址的人都能读取您的对话记录，强烈建议立即设置密码并开启 JWT。</string>
+  <string name="image_crop_rotate">旋转</string>
+  <string name="image_crop_reset">重置</string>
+  <string name="image_crop_free">自由</string>
+  <string name="image_crop_original">原图</string>
+  <string name="image_crop_load_failed">无法加载图片</string>
+  <string name="image_crop_failed">无法裁剪图片</string>
 </resources>

@@ -12,6 +12,7 @@ import me.rerere.tts.model.AudioChunk
 import me.rerere.tts.model.TTSRequest
 import me.rerere.tts.provider.providers.GeminiTTSProvider
 import me.rerere.tts.provider.providers.GroqTTSProvider
+import me.rerere.tts.provider.providers.FishAudioTTSProvider
 import me.rerere.tts.provider.providers.MiMoTTSProvider
 import me.rerere.tts.provider.providers.MiniMaxTTSProvider
 import me.rerere.tts.provider.providers.OpenAITTSProvider
@@ -28,6 +29,7 @@ class TTSManager(private val context: Context) {
     private val qwenProvider = QwenTTSProvider()
     private val groqProvider = GroqTTSProvider()
     private val xaiProvider = XAITTSProvider()
+    private val fishAudioProvider = FishAudioTTSProvider()
     private val miMoProvider = MiMoTTSProvider()
     private val elevenLabsProvider = ElevenLabsTTSProvider()
 
@@ -45,6 +47,7 @@ class TTSManager(private val context: Context) {
             is TTSProviderSetting.XAI -> xaiProvider.generateSpeech(context, providerSetting, request)
             is TTSProviderSetting.MiMo -> miMoProvider.generateSpeech(context, providerSetting, request)
             is TTSProviderSetting.ElevenLabs -> elevenLabsProvider.generateSpeech(context, providerSetting, request)
+            is TTSProviderSetting.FishAudio -> fishAudioProvider.generateSpeech(context, providerSetting, request)
         }
     }
 
@@ -58,5 +61,6 @@ class TTSManager(private val context: Context) {
         is TTSProviderSetting.XAI -> xaiProvider.promptGuidance
         is TTSProviderSetting.MiMo -> miMoProvider.promptGuidance
         is TTSProviderSetting.ElevenLabs -> elevenLabsProvider.promptGuidance
+        is TTSProviderSetting.FishAudio -> fishAudioProvider.promptGuidance
     }
 }

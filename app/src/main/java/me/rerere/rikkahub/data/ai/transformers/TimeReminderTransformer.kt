@@ -7,22 +7,23 @@
 package me.rerere.rikkahub.data.ai.transformers
 
 import kotlin.time.Instant
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
-import me.rerere.rikkahub.utils.toLocalDateTime
+import me.rerere.ai.ui.UIMessagePart
 import java.time.ZoneId
-import java.time.format.TextStyle
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.time.toJavaInstant
 
-private const val TIME_GAP_THRESHOLD_SECONDS = 3600L // 1 小时
+private const val TIME_MARKER_INTERVAL_SECONDS = 2 * 3600L // 2 小时
 
 /**
  * 时间提醒注入转换器
  *
- * 在时间间隔较大的消息之前自动注入 <time_reminder>，帮助 AI 了解对话的时间间隔
+ * 在时间线出现明显跳跃时，为模型请求补充模糊的消息时段
  */
 object TimeReminderTransformer : InputMessageTransformer {
     override suspend fun transform(
@@ -40,31 +41,29 @@ internal fun applyTimeReminder(
 ): List<UIMessage> {
     val result = mutableListOf<UIMessage>()
     val tz = TimeZone.currentSystemDefault()
-
-    var firstUserFound = false
-    for (i in messages.indices) {
-        val current = messages[i]
+    var lastTimeMarker: Instant? = previousMessage
+        ?.takeIf { it.role != MessageRole.SYSTEM }
+        ?.createdAt
+        ?.toInstant(tz)
+    var lastTimeMarkerDate: LocalDate? = previousMessage
+        ?.takeIf { it.role != MessageRole.SYSTEM }
+        ?.createdAt
+        ?.date
+    for (current in messages) {
         if (current.role == MessageRole.USER) {
-            val currInstant = current.createdAt.toInstant(tz)
-            if (!firstUserFound) {
-                firstUserFound = true
-                val previous = previousMessage ?: messages.getOrNull(i - 1)
-                val gapSeconds = previous?.let {
-                    (currInstant - it.createdAt.toInstant(tz)).inWholeSeconds
-                }
-                result.add(buildTimeReminderMessage(
-                    gapSeconds?.takeIf { it > TIME_GAP_THRESHOLD_SECONDS },
-                    currInstant,
-                ))
-            } else {
-                val previous = messages[i - 1]
-                val prevInstant = previous.createdAt.toInstant(tz)
-                val gapSeconds = (currInstant - prevInstant).inWholeSeconds
-
-                if (gapSeconds > TIME_GAP_THRESHOLD_SECONDS) {
-                    result.add(buildTimeReminderMessage(gapSeconds, currInstant))
-                }
+            val messageInstant = current.createdAt.toInstant(tz)
+            val date = current.createdAt.date
+            val elapsedSinceMarker = lastTimeMarker?.let { (messageInstant - it).inWholeSeconds }
+            val shouldAddMarker = lastTimeMarker == null || date != lastTimeMarkerDate ||
+                (elapsedSinceMarker != null && elapsedSinceMarker >= TIME_MARKER_INTERVAL_SECONDS)
+            if (shouldAddMarker) {
+                lastTimeMarker = messageInstant
+                lastTimeMarkerDate = date
             }
+            result.add(if (!shouldAddMarker) current else current.copy(
+                parts = listOf(UIMessagePart.Text(buildChatTimeMarker(messageInstant))) + current.parts,
+            ))
+            continue
         }
         result.add(current)
     }
@@ -72,24 +71,10 @@ internal fun applyTimeReminder(
     return result
 }
 
-private fun buildTimeReminderMessage(gapSeconds: Long?, instant: Instant): UIMessage {
-    val javaInstant = instant.toJavaInstant()
-    val dayOfWeek = javaInstant.atZone(ZoneId.systemDefault()).dayOfWeek
-        .getDisplayName(TextStyle.FULL, Locale.getDefault())
-    val timeStr = javaInstant.toLocalDateTime()
-    val content = if (gapSeconds != null) {
-        val gapText = formatGap(gapSeconds)
-        "<time_reminder>Current time: $dayOfWeek, $timeStr ($gapText since last message)</time_reminder>"
-    } else {
-        "<time_reminder>Current time: $dayOfWeek, $timeStr</time_reminder>"
-    }
-    return UIMessage.user(content)
-}
-
-private fun formatGap(seconds: Long): String {
-    return when {
-        seconds < 3600 -> "${seconds / 60} min"
-        seconds < 86400 -> "${seconds / 3600} h"
-        else -> "${seconds / 86400} d"
-    }
+private fun buildChatTimeMarker(instant: Instant): String {
+    val localDateTime = instant.toJavaInstant().atZone(ZoneId.systemDefault()).toLocalDateTime()
+    val roundedHour = localDateTime.hour +
+        if (localDateTime.minute >= 30 && localDateTime.hour < 23) 1 else 0
+    val date = localDateTime.toLocalDate().format(DateTimeFormatter.ISO_LOCAL_DATE)
+    return "【聊天时间：$date ${String.format(Locale.ROOT, "%02d", roundedHour)}：00左右】"
 }

@@ -7,61 +7,83 @@
 package me.rerere.rikkahub.ui.pages.memory
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.ArrowRight01
-import me.rerere.hugeicons.stroke.Search01
-import me.rerere.hugeicons.stroke.Time02
+import me.rerere.hugeicons.stroke.Calendar03
+import me.rerere.hugeicons.stroke.CheckmarkCircle02
+import me.rerere.hugeicons.stroke.GitFork
+import me.rerere.hugeicons.stroke.Link01
 import me.rerere.rikkahub.data.memory.v1.MemoryConstants
 import me.rerere.rikkahub.data.memory.v1.db.MemoryCardEntity
+import me.rerere.rikkahub.ui.components.ui.FROSTED_LIGHT_CARD_ALPHA
+import me.rerere.rikkahub.ui.components.ui.FrostedGlassCard
+import me.rerere.rikkahub.ui.components.ui.FrostedGlassPill
+import me.rerere.rikkahub.ui.components.ui.FrostedSelectChip
+import me.rerere.rikkahub.ui.components.ui.FrostedTextField
+import me.rerere.rikkahub.ui.theme.ChatFrostedBottomSheet
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.rikkahub.ui.theme.chatUiTokens
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+@Composable
+private fun mapInnerGlassColor(isDark: Boolean, lightAlpha: Float = 0.44f, darkAlpha: Float = 0.06f): Color =
+    if (isDark) Color.White.copy(alpha = darkAlpha) else Color.White.copy(alpha = lightAlpha)
+
+@Composable
+private fun mapContourColor(isDark: Boolean): Color =
+    if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF3C3046).copy(alpha = 0.08f)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,166 +92,402 @@ fun MemoryMapSection(
     onSelectCenterCard: (String?) -> Unit,
     onCardClick: (MemoryCardEntity) -> Unit,
     modifier: Modifier = Modifier,
+    topContentPadding: Dp = 2.dp,
+    bottomContentPadding: Dp = 24.dp,
+    headerContent: (@Composable () -> Unit)? = null,
+    onActiveListStateChange: (LazyListState?) -> Unit = {},
 ) {
-    var subMode by remember { mutableIntStateOf(0) } // 0: 时间线, 1: 关系, 2: 事实演化
+    var subMode by rememberSaveable { mutableIntStateOf(0) }
+    var multipleVersionsOnly by rememberSaveable { mutableStateOf(true) }
+    val allChains = mapUiState.factEvolutionChains
+    val multipleVersionChains = remember(allChains) { allChains.filter { it.versionCount > 1 } }
+    val visibleChains = if (multipleVersionsOnly) multipleVersionChains else allChains
 
-    Column(
-        modifier = modifier.fillMaxSize(),
-    ) {
-        SecondaryTabRow(
-            selectedTabIndex = subMode,
+    val timelineListState = rememberLazyListState()
+    val relationListState = rememberLazyListState()
+    val evolutionListState = rememberLazyListState()
+
+    val activeListState = when {
+        mapUiState.isLoading -> null
+        subMode == 0 && mapUiState.timelines.isNotEmpty() -> timelineListState
+        subMode == 1 && mapUiState.selectedCenterCard != null -> relationListState
+        subMode == 2 && visibleChains.isNotEmpty() -> evolutionListState
+        else -> null
+    }
+    LaunchedEffect(activeListState) {
+        onActiveListStateChange(activeListState)
+    }
+
+    val capsuleBar: @Composable () -> Unit = {
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
+                .padding(top = 4.dp, bottom = 12.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Tab(
-                selected = subMode == 0,
-                onClick = { subMode = 0 },
-                text = { Text("时间线 (${mapUiState.timelines.size})") }
-            )
-            Tab(
-                selected = subMode == 1,
-                onClick = { subMode = 1 },
-                text = { Text("一跳关系") }
-            )
-            Tab(
-                selected = subMode == 2,
-                onClick = { subMode = 2 },
-                text = { Text("事实演化 (${mapUiState.factEvolutionChains.size})") }
+            MemoryCrystalCapsuleBar(
+                items = listOf(
+                    MemoryCapsuleTabItem(
+                        icon = HugeIcons.Calendar03,
+                        label = "时间线",
+                        count = mapUiState.timelines.size.takeIf { it > 0 },
+                        selected = subMode == 0,
+                        onClick = { subMode = 0 },
+                    ),
+                    MemoryCapsuleTabItem(
+                        icon = HugeIcons.Link01,
+                        label = "一跳关系",
+                        count = null,
+                        selected = subMode == 1,
+                        onClick = { subMode = 1 },
+                    ),
+                    MemoryCapsuleTabItem(
+                        icon = HugeIcons.GitFork,
+                        label = "事实演化",
+                        count = visibleChains.size.takeIf { it > 0 },
+                        selected = subMode == 2,
+                        onClick = { subMode = 2 },
+                    ),
+                ),
+                useLiveBlur = false,
+                itemHeight = 36.dp,
             )
         }
+    }
 
-        if (mapUiState.isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
+    val evolutionFilterChips: (@Composable () -> Unit)? = if (subMode == 2) {
+        {
+            Row(
+                modifier = Modifier.padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CircularProgressIndicator()
-            }
-        } else {
-            when (subMode) {
-                0 -> TimelineMapContent(
-                    timelines = mapUiState.timelines,
-                    onCardClick = onCardClick,
-                    modifier = Modifier.weight(1f),
+                FrostedSelectChip(
+                    label = "多版本(${multipleVersionChains.size})",
+                    selected = multipleVersionsOnly,
+                    onClick = { multipleVersionsOnly = true },
                 )
-                1 -> RelationMapContent(
+                FrostedSelectChip(
+                    label = "全部(${allChains.size})",
+                    selected = !multipleVersionsOnly,
+                    onClick = { multipleVersionsOnly = false },
+                )
+            }
+        }
+    } else null
+
+    if (activeListState == null) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(top = topContentPadding, bottom = bottomContentPadding),
+        ) {
+            headerContent?.invoke()
+            capsuleBar()
+            evolutionFilterChips?.invoke()
+            when {
+                mapUiState.isLoading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+                subMode == 0 -> MapEmptyMessage("暂无进行中的时间线", Modifier.weight(1f))
+                subMode == 1 -> RelationMapEmptyView(
                     allCards = mapUiState.allCards,
-                    selectedCenterCard = mapUiState.selectedCenterCard,
-                    oneHopRelations = mapUiState.oneHopRelations,
                     onSelectCenterCard = onSelectCenterCard,
-                    onCardClick = onCardClick,
                     modifier = Modifier.weight(1f),
                 )
-                2 -> FactEvolutionMapContent(
-                    chains = mapUiState.factEvolutionChains,
-                    onCardClick = onCardClick,
+                else -> MapEmptyMessage(
+                    text = if (multipleVersionsOnly) "暂无多版本事实" else "暂无事实演化记录",
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+    } else {
+        when (subMode) {
+            0 -> TimelineMapContent(
+                timelines = mapUiState.timelines,
+                listState = timelineListState,
+                topContentPadding = topContentPadding,
+                bottomContentPadding = bottomContentPadding,
+                topHeaderItems = {
+                    mapTopHeaderItems(headerContent = headerContent, capsuleBar = capsuleBar)
+                },
+                onCardClick = onCardClick,
+                modifier = modifier.fillMaxSize(),
+            )
+            1 -> RelationMapContent(
+                allCards = mapUiState.allCards,
+                selectedCenterCard = mapUiState.selectedCenterCard!!,
+                oneHopRelations = mapUiState.oneHopRelations,
+                listState = relationListState,
+                topContentPadding = topContentPadding,
+                bottomContentPadding = bottomContentPadding,
+                topHeaderItems = {
+                    mapTopHeaderItems(headerContent = headerContent, capsuleBar = capsuleBar)
+                },
+                onSelectCenterCard = onSelectCenterCard,
+                onCardClick = onCardClick,
+                modifier = modifier.fillMaxSize(),
+            )
+            else -> FactEvolutionMapContent(
+                chains = visibleChains,
+                listState = evolutionListState,
+                topContentPadding = topContentPadding,
+                bottomContentPadding = bottomContentPadding,
+                topHeaderItems = {
+                    mapTopHeaderItems(
+                        headerContent = headerContent,
+                        capsuleBar = capsuleBar,
+                        extraTopItem = evolutionFilterChips,
+                    )
+                },
+                onCardClick = onCardClick,
+                modifier = modifier.fillMaxSize(),
+            )
         }
     }
 }
 
-// ---------------------------------------------------------------------------
-// 1. 时间线视图 (X 轴)
-// ---------------------------------------------------------------------------
+private fun LazyListScope.mapTopHeaderItems(
+    headerContent: (@Composable () -> Unit)?,
+    capsuleBar: @Composable () -> Unit,
+    extraTopItem: (@Composable () -> Unit)? = null,
+) {
+    if (headerContent != null) {
+        item(key = "map-large-header") { headerContent() }
+    }
+    item(key = "map-submode-bar") { capsuleBar() }
+    if (extraTopItem != null) {
+        item(key = "map-extra-filter") { extraTopItem() }
+    }
+}
 
 @Composable
 private fun TimelineMapContent(
     timelines: List<MemoryTimelineWithCards>,
+    listState: LazyListState,
+    topContentPadding: Dp,
+    bottomContentPadding: Dp,
+    topHeaderItems: LazyListScope.() -> Unit,
     onCardClick: (MemoryCardEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (timelines.isEmpty()) {
-        Box(
-            modifier = modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "暂无进行中的时间线",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.outline
-            )
-        }
-        return
-    }
-
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
-
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = 16.dp)
+        contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding),
     ) {
+        topHeaderItems()
         items(timelines, key = { it.timeline.id }) { item ->
-            OutlinedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp)
+            var expanded by rememberSaveable { mutableStateOf(false) }
+            val visibleCards = if (expanded) item.cards else item.cards.takeLast(1)
+            val isDark = LocalDarkMode.current
+
+            MapCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Text(
+                        text = item.timeline.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = mapInnerGlassColor(isDark, lightAlpha = 0.56f, darkAlpha = 0.10f),
+                        border = BorderStroke(0.6.dp, mapContourColor(isDark)),
                     ) {
                         Text(
-                            text = item.timeline.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            text = "${item.cards.size} 张卡片",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                         )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = "${item.cards.size} 张卡片",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                    }
+                }
+                if (item.timeline.summary.isNotBlank()) {
+                    Text(
+                        text = item.timeline.summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 20.sp,
+                    )
+                }
+                if (visibleCards.isEmpty()) {
+                    Text(
+                        text = "暂无关联卡片",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column {
+                        visibleCards.forEachIndexed { index, card ->
+                            MapRail(first = index == 0, last = index == visibleCards.lastIndex) {
+                                MapNodeBox(
+                                    onClick = { onCardClick(card) },
+                                ) {
+                                    MapCardPreview(
+                                        card = card,
+                                        metadata = "${dateFormat.format(Date(card.validFrom ?: card.createdAt))} · " +
+                                            memoryCategoryLabel(card.category),
+                                    )
+                                }
+                            }
                         }
                     }
-
-                    if (item.timeline.summary.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = item.timeline.summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    if (item.cards.isEmpty()) {
-                        Text(
-                            text = "该时间线暂未加入有效卡片",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    } else {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp)
+                    if (item.cards.size > 1) {
+                        TextButton(
+                            onClick = { expanded = !expanded },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         ) {
-                            items(item.cards, key = { it.id }) { card ->
-                                TimelineCardItem(
-                                    card = card,
-                                    dateFormat = dateFormat,
-                                    onClick = { onCardClick(card) }
-                                )
+                            Text(if (expanded) "收起卡片" else "查看全部 ${item.cards.size} 张卡片")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MemoryCardPicker(
+    cards: List<MemoryCardEntity>?,
+    selectedCardId: String?,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+    title: String = "选择中心卡片",
+) {
+    var searchText by rememberSaveable { mutableStateOf("") }
+    val query = searchText.trim()
+    val matches = remember(cards, query) {
+        if (query.isEmpty()) cards.orEmpty() else cards.orEmpty().filter { card ->
+            card.content.contains(query, ignoreCase = true) ||
+                card.factKey?.contains(query, ignoreCase = true) == true ||
+                card.category.contains(query, ignoreCase = true) ||
+                memoryCategoryLabel(card.category).contains(query, ignoreCase = true)
+        }
+    }
+    val listState = rememberLazyListState()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isDark = LocalDarkMode.current
+    val tokens = MaterialTheme.chatUiTokens
+
+    LaunchedEffect(query) {
+        listState.scrollToItem(0)
+    }
+
+    ChatFrostedBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.82f),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 18.dp),
+            )
+            FrostedTextField(
+                value = searchText,
+                onValueChange = { searchText = it },
+                placeholder = "搜索正文、事实键或分类",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+            if (cards == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else if (matches.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "没有匹配的卡片",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(matches, key = { it.id }) { card ->
+                        val selected = card.id == selectedCardId
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelect(card.id) },
+                                ),
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) {
+                                tokens.accentHighlight.copy(alpha = if (isDark) 0.22f else 0.14f)
+                            } else {
+                                mapInnerGlassColor(isDark, lightAlpha = 0.56f, darkAlpha = 0.08f)
+                            },
+                            border = BorderStroke(
+                                width = if (selected) 1.dp else 0.6.dp,
+                                color = if (selected) {
+                                    tokens.accentHighlight.copy(alpha = 0.50f)
+                                } else {
+                                    mapContourColor(isDark)
+                                },
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = memoryCategoryLabel(card.category),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (selected) tokens.accentHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = card.content,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 20.sp,
+                                    )
+                                }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = HugeIcons.CheckmarkCircle02,
+                                        contentDescription = null,
+                                        tint = tokens.accentHighlight,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -240,481 +498,320 @@ private fun TimelineMapContent(
 }
 
 @Composable
-private fun TimelineCardItem(
-    card: MemoryCardEntity,
-    dateFormat: SimpleDateFormat,
-    onClick: () -> Unit,
+private fun RelationMapEmptyView(
+    allCards: List<MemoryCardEntity>,
+    onSelectCenterCard: (String?) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Card(
-        modifier = Modifier
-            .width(180.dp)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    var showCenterPicker by rememberSaveable { mutableStateOf(false) }
+    if (showCenterPicker) {
+        MemoryCardPicker(
+            cards = allCards,
+            selectedCardId = null,
+            onDismiss = { showCenterPicker = false },
+            onSelect = { cardId ->
+                onSelectCenterCard(cardId)
+                showCenterPicker = false
+            },
+        )
+    }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier.padding(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        MapCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 18.dp, horizontal = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer
-                ) {
-                    Text(
-                        text = card.category,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                    )
-                }
-                val timeMs = card.validFrom ?: card.createdAt
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = HugeIcons.Time02,
-                        contentDescription = null,
-                        modifier = Modifier.size(11.dp),
-                        tint = MaterialTheme.colorScheme.outline
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = dateFormat.format(Date(timeMs)),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                        fontSize = 10.sp
-                    )
+                Text(
+                    text = if (allCards.isEmpty()) "暂无记忆卡片" else "请选择一张卡片查看关联",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (allCards.isNotEmpty()) {
+                    FrostedGlassPill(
+                        emphasized = true,
+                        onClick = { showCenterPicker = true },
+                    ) {
+                        Text("选择中心卡片", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = card.content,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// 2. 关系视图 (Y 轴：一跳关系)
-// ---------------------------------------------------------------------------
 
 @Composable
 private fun RelationMapContent(
     allCards: List<MemoryCardEntity>,
-    selectedCenterCard: MemoryCardEntity?,
+    selectedCenterCard: MemoryCardEntity,
     oneHopRelations: List<MemoryOneHopRelation>,
+    listState: LazyListState,
+    topContentPadding: Dp,
+    bottomContentPadding: Dp,
+    topHeaderItems: LazyListScope.() -> Unit,
     onSelectCenterCard: (String?) -> Unit,
     onCardClick: (MemoryCardEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var searchKey by remember { mutableStateOf("") }
-    val filteredCandidateCards = remember(allCards, searchKey) {
-        if (searchKey.isBlank()) {
-            allCards.take(20)
-        } else {
-            allCards.filter {
-                it.content.contains(searchKey, ignoreCase = true) ||
-                    (it.factKey?.contains(searchKey, ignoreCase = true) == true) ||
-                    it.category.contains(searchKey, ignoreCase = true)
-            }.take(20)
-        }
+    var showCenterPicker by rememberSaveable { mutableStateOf(false) }
+    if (showCenterPicker) {
+        MemoryCardPicker(
+            cards = allCards,
+            selectedCardId = selectedCenterCard.id,
+            onDismiss = { showCenterPicker = false },
+            onSelect = { cardId ->
+                onSelectCenterCard(cardId)
+                showCenterPicker = false
+            },
+        )
     }
 
-    Column(
-        modifier = modifier.fillMaxSize()
+    val isDark = LocalDarkMode.current
+    val tokens = MaterialTheme.chatUiTokens
+    LaunchedEffect(selectedCenterCard.id) {
+        listState.scrollToItem(0)
+    }
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding),
     ) {
-        // 搜索/筛选中心卡片输入框
-        OutlinedTextField(
-            value = searchKey,
-            onValueChange = { searchKey = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            placeholder = { Text("搜索中心卡片...") },
-            leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
-            singleLine = true,
-            shape = RoundedCornerShape(10.dp)
-        )
-
-        // 快速选择候选卡片条
-        if (filteredCandidateCards.isNotEmpty()) {
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(filteredCandidateCards, key = { it.id }) { card ->
-                    val isSelected = card.id == selectedCenterCard?.id
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onSelectCenterCard(card.id) },
-                        label = {
-                            Text(
-                                text = card.content.take(15).replace("\n", " ") + if (card.content.length > 15) "..." else "",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        if (selectedCenterCard == null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "请从上方选择一张中心卡片以查看一跳关系",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-            return
-        }
-
-        // 展示当前中心卡片
-        OutlinedCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp)
-                .clickable { onCardClick(selectedCenterCard) },
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.15f))
-        ) {
-            Column(modifier = Modifier.padding(10.dp)) {
+        topHeaderItems()
+        item(key = "center") {
+            MapCard(highlighted = true) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = MaterialTheme.colorScheme.primary
+                        shape = RoundedCornerShape(999.dp),
+                        color = tokens.accentHighlight.copy(alpha = if (isDark) 0.28f else 0.16f),
                     ) {
                         Text(
                             text = "中心卡片",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    Text(
-                        text = selectedCenterCard.category,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = selectedCenterCard.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // 一跳关系列表
-        Text(
-            text = "一跳关联 (${oneHopRelations.size})",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(vertical = 2.dp)
-        )
-
-        if (oneHopRelations.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "该卡片暂无关联关系 (ACTIVE / REVIEW)",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 16.dp)
-            ) {
-                items(oneHopRelations, key = { it.relation.id }) { relItem ->
-                    OneHopRelationItem(
-                        item = relItem,
-                        onEndpointClick = { onCardClick(it) },
-                        onSetAsCenter = { onSelectCenterCard(it.id) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun OneHopRelationItem(
-    item: MemoryOneHopRelation,
-    onEndpointClick: (MemoryCardEntity) -> Unit,
-    onSetAsCenter: (MemoryCardEntity) -> Unit,
-) {
-    val relTypeColor = getRelationTypeColor(item.relation.relationType)
-    val endpointCard = if (item.isOutgoing) item.targetCard else item.sourceCard
-
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp)
-    ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            // 关系流条：[来源] -> (类型) -> [目标]
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = if (item.isOutgoing) "出边" else "入边",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (item.isOutgoing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = relTypeColor.copy(alpha = 0.15f),
-                        border = BorderStroke(1.dp, relTypeColor.copy(alpha = 0.6f))
-                    ) {
-                        Text(
-                            text = item.relation.relationType,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = relTypeColor,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            color = tokens.accentHighlight,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                         )
                     }
-                    if (item.relation.status == MemoryConstants.RELATION_STATUS_REVIEW) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.errorContainer
-                        ) {
-                            Text(
-                                text = "待审核",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
+                    Box(modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = { showCenterPicker = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) { Text("更换") }
                 }
-
-                TextButton(
-                    onClick = { onSetAsCenter(endpointCard) },
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                MapNodeBox(
+                    onClick = { onCardClick(selectedCenterCard) },
+                    containerColor = mapInnerGlassColor(isDark, lightAlpha = 0.60f, darkAlpha = 0.08f),
                 ) {
-                    Text("设为中心", fontSize = 11.sp)
+                    MapCardPreview(
+                        card = selectedCenterCard,
+                        metadata = memoryCategoryLabel(selectedCenterCard.category),
+                    )
                 }
             }
+        }
+        item(key = "relations") {
+            ProvideTextStyle(MaterialTheme.typography.titleSmallEmphasized) {
+                Text(
+                    text = if (oneHopRelations.isEmpty()) "这张卡片暂无关联" else "一跳关联 (${oneHopRelations.size})",
+                    color = tokens.accentHighlight,
+                    modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
+                )
+            }
+        }
+        itemsIndexed(oneHopRelations, key = { _, item -> item.relation.id }) { index, item ->
+            val endpoint = if (item.isOutgoing) item.targetCard else item.sourceCard
+            val direction = if (item.isOutgoing) "指向" else "来自"
+            val type = relationTypeLabel(item.relation.relationType)
+            val needsReview = item.relation.status == MemoryConstants.RELATION_STATUS_REVIEW
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // 端点卡片内容
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onEndpointClick(endpointCard) },
-                shape = RoundedCornerShape(6.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-            ) {
-                Column(modifier = Modifier.padding(8.dp)) {
-                    Text(
-                        text = "${if (item.isOutgoing) "目标" else "来源"}卡片 · ${endpointCard.category}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = endpointCard.content,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+            MapRail(first = index == 0, last = index == oneHopRelations.lastIndex) {
+                FrostedGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    useLiveBlur = false,
+                    shadowElevation = if (isDark) 4.dp else 0.dp,
+                    surfaceAlpha = if (isDark) null else FROSTED_LIGHT_CARD_ALPHA,
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClickLabel = "查看记忆卡片") { onCardClick(endpoint) }
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (needsReview) {
+                                    tokens.accentHighlight.copy(alpha = if (isDark) 0.24f else 0.14f)
+                                } else {
+                                    mapInnerGlassColor(isDark, lightAlpha = 0.56f, darkAlpha = 0.09f)
+                                },
+                                border = BorderStroke(0.6.dp, mapContourColor(isDark)),
+                            ) {
+                                Text(
+                                    text = if (needsReview) "$direction · $type · 待审核" else "$direction · $type",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (needsReview) tokens.accentHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                )
+                            }
+                            TextButton(
+                                onClick = { onSelectCenterCard(endpoint.id) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("设为中心", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        MapCardPreview(
+                            card = endpoint,
+                            metadata = memoryCategoryLabel(endpoint.category),
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-private fun getRelationTypeColor(relationType: String): Color {
-    return when (relationType.trim().lowercase()) {
-        "same_event" -> Color(0xFF1976D2)
-        "temporal_sequence" -> Color(0xFFE65100)
-        "derived_from" -> Color(0xFF7B1FA2)
-        "supersedes" -> Color(0xFFC2185B)
-        "cause_effect" -> Color(0xFF00796B)
-        else -> Color(0xFF546E7A)
-    }
+internal fun relationTypeLabel(type: String): String = when (type.trim().lowercase()) {
+    "same_event" -> "同一事件"
+    "same_topic" -> "同一主题"
+    "same_person" -> "同一人物"
+    "temporal_sequence" -> "时间先后"
+    "derived_from" -> "派生关系"
+    "supports" -> "支持"
+    "contradicts" -> "矛盾"
+    "supersedes" -> "替代"
+    "cause_effect" -> "因果关系"
+    else -> type
 }
 
-// ---------------------------------------------------------------------------
-// 3. 事实演化视图 (Z 轴：事实版本演化链)
-// ---------------------------------------------------------------------------
+private val MemoryFactEvolutionChain.versionCount: Int
+    get() = historyCards.size + currentCards.size + pendingCards.size
 
 @Composable
 private fun FactEvolutionMapContent(
     chains: List<MemoryFactEvolutionChain>,
+    listState: LazyListState,
+    topContentPadding: Dp,
+    bottomContentPadding: Dp,
+    topHeaderItems: LazyListScope.() -> Unit,
     onCardClick: (MemoryCardEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (chains.isEmpty()) {
-        Box(
-            modifier = modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "暂无含事实键 (factKey) 的事实演化记录",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.outline
-            )
-        }
-        return
-    }
-
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
+    val isDark = LocalDarkMode.current
+    val tokens = MaterialTheme.chatUiTokens
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = 16.dp)
+        contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding),
     ) {
+        topHeaderItems()
         items(chains, key = { it.factKey }) { chain ->
-            OutlinedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    // factKey 标题
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            var expanded by rememberSaveable { mutableStateOf(false) }
+            val versions = remember(chain) {
+                (chain.currentCards + chain.historyCards + chain.pendingCards)
+                    .sortedWith(
+                        compareByDescending<MemoryCardEntity> { it.validFrom ?: it.createdAt }
+                            .thenByDescending { it.revision },
+                    )
+            }
+            val preview = versions.firstOrNull { it.status == MemoryConstants.STATUS_ACTIVE }
+                ?: versions.firstOrNull()
+            val visibleVersions = if (expanded) versions else listOfNotNull(preview)
+
+            MapCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = chain.factKey,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = mapInnerGlassColor(isDark, lightAlpha = 0.56f, darkAlpha = 0.09f),
+                        border = BorderStroke(0.6.dp, mapContourColor(isDark)),
                     ) {
                         Text(
-                            text = chain.factKey,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        val total = chain.historyCards.size + chain.currentCards.size + chain.pendingCards.size
-                        Text(
-                            text = "共 $total 个版本",
+                            text = "${chain.versionCount} 个版本",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // 横向流动/滚动版本流：历史版本 -> 当前版本 -> 待审核版本
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        // 1. 历史版本
-                        chain.historyCards.forEach { card ->
-                            EvolutionNodeCard(
-                                card = card,
-                                tag = "历史 (${card.status})",
-                                tagBgColor = MaterialTheme.colorScheme.surfaceVariant,
-                                tagTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                dateFormat = dateFormat,
-                                onClick = { onCardClick(card) }
-                            )
-                            Icon(
-                                imageVector = HugeIcons.ArrowRight01,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.outline
-                            )
-                        }
-
-                        // 2. 当前版本
-                        if (chain.currentCards.isNotEmpty()) {
-                            chain.currentCards.forEachIndexed { idx, card ->
-                                EvolutionNodeCard(
-                                    card = card,
-                                    tag = "当前有效",
-                                    tagBgColor = MaterialTheme.colorScheme.primaryContainer,
-                                    tagTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    borderColor = MaterialTheme.colorScheme.primary,
-                                    dateFormat = dateFormat,
-                                    onClick = { onCardClick(card) }
-                                )
-                                if (idx < chain.currentCards.size - 1 || chain.pendingCards.isNotEmpty()) {
-                                    Icon(
-                                        imageVector = HugeIcons.ArrowRight01,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.outline
+                }
+                if (visibleVersions.isEmpty()) {
+                    Text(
+                        text = "暂无可展示的版本",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column {
+                        visibleVersions.forEachIndexed { index, card ->
+                            val status = when (card.status) {
+                                MemoryConstants.STATUS_ACTIVE -> "当前有效"
+                                MemoryConstants.STATUS_REVIEW, "PENDING" -> "待审核"
+                                MemoryConstants.STATUS_SUPERSEDED -> "已替代"
+                                MemoryConstants.STATUS_ARCHIVED -> "已归档"
+                                "EXPIRED" -> "已过期"
+                                else -> card.status
+                            }
+                            val date = dateFormat.format(Date(card.validFrom ?: card.createdAt))
+                            val isActive = card.status == MemoryConstants.STATUS_ACTIVE
+                            MapRail(
+                                first = index == 0,
+                                last = index == visibleVersions.lastIndex,
+                                highlighted = isActive,
+                            ) {
+                                MapNodeBox(
+                                    onClick = { onCardClick(card) },
+                                    containerColor = if (isActive) {
+                                        tokens.accentHighlight.copy(alpha = if (isDark) 0.16f else 0.10f)
+                                    } else {
+                                        mapInnerGlassColor(isDark, lightAlpha = 0.44f, darkAlpha = 0.06f)
+                                    },
+                                ) {
+                                    MapCardPreview(
+                                        card = card,
+                                        metadata = "$status · v${card.revision} · $date",
+                                        highlightMeta = isActive,
                                     )
                                 }
                             }
-                        } else if (chain.historyCards.isNotEmpty() && chain.pendingCards.isNotEmpty()) {
-                            Icon(
-                                imageVector = HugeIcons.ArrowRight01,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.outline
-                            )
                         }
-
-                        // 3. 待审核版本
-                        chain.pendingCards.forEachIndexed { idx, card ->
-                            EvolutionNodeCard(
-                                card = card,
-                                tag = "待审核",
-                                tagBgColor = MaterialTheme.colorScheme.errorContainer,
-                                tagTextColor = MaterialTheme.colorScheme.onErrorContainer,
-                                borderColor = MaterialTheme.colorScheme.error,
-                                dateFormat = dateFormat,
-                                onClick = { onCardClick(card) }
-                            )
-                            if (idx < chain.pendingCards.size - 1) {
-                                Icon(
-                                    imageVector = HugeIcons.ArrowRight01,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.outline
-                                )
-                            }
+                    }
+                    if (chain.versionCount > 1) {
+                        TextButton(
+                            onClick = { expanded = !expanded },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(if (expanded) "收起版本" else "查看全部 ${chain.versionCount} 个版本")
                         }
                     }
                 }
@@ -724,67 +821,138 @@ private fun FactEvolutionMapContent(
 }
 
 @Composable
-private fun EvolutionNodeCard(
-    card: MemoryCardEntity,
-    tag: String,
-    tagBgColor: Color,
-    tagTextColor: Color,
-    borderColor: Color,
-    dateFormat: SimpleDateFormat,
+private fun MapCard(highlighted: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val isDark = LocalDarkMode.current
+    val tokens = MaterialTheme.chatUiTokens
+    FrostedGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        useLiveBlur = false,
+        shadowElevation = if (isDark) 6.dp else 0.dp,
+        containerColor = if (highlighted) {
+            if (isDark) Color(0xFF212430) else Color.White
+        } else null,
+        surfaceAlpha = when {
+            !isDark -> FROSTED_LIGHT_CARD_ALPHA
+            highlighted -> 0.56f
+            else -> 0.44f
+        },
+        contentPadding = PaddingValues(0.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (highlighted) {
+                        Modifier.background(tokens.accentHighlight.copy(alpha = if (isDark) 0.10f else 0.06f))
+                    } else Modifier,
+                )
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun MapNodeBox(
     onClick: () -> Unit,
+    containerColor: Color? = null,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
+    val isDark = LocalDarkMode.current
+    val resolvedColor = containerColor ?: mapInnerGlassColor(isDark)
     Surface(
         modifier = Modifier
-            .width(170.dp)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, borderColor),
-        color = MaterialTheme.colorScheme.surface
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClickLabel = "查看记忆卡片", onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = resolvedColor,
+        border = BorderStroke(0.6.dp, mapContourColor(isDark)),
     ) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun MapCardPreview(
+    card: MemoryCardEntity,
+    metadata: String,
+    highlightMeta: Boolean = false,
+) {
+    val tokens = MaterialTheme.chatUiTokens
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = metadata,
+            color = if (highlightMeta) tokens.accentHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (highlightMeta) FontWeight.SemiBold else FontWeight.Medium,
+        )
+        Text(
+            text = card.content,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 20.sp,
+        )
+    }
+}
+
+@Composable
+private fun MapRail(
+    first: Boolean,
+    last: Boolean,
+    highlighted: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val tokens = MaterialTheme.chatUiTokens
+    val lineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    val nodeColor = if (highlighted) tokens.accentHighlight else MaterialTheme.colorScheme.outline
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val inset = 7.dp.toPx()
+                val x = if (layoutDirection == LayoutDirection.Ltr) inset else size.width - inset
+                val y = 20.dp.toPx()
+                drawLine(
+                    color = lineColor,
+                    start = Offset(x, if (first) y else 0f),
+                    end = Offset(x, if (last) y else size.height),
+                    strokeWidth = 1.5.dp.toPx(),
+                )
+                drawCircle(color = nodeColor, radius = 3.5.dp.toPx(), center = Offset(x, y))
+            }
+            .padding(start = 22.dp, top = 4.dp, bottom = 4.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun MapEmptyMessage(text: String, modifier: Modifier = Modifier) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        MapCard {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 24.dp, horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = tagBgColor
-                ) {
-                    Text(
-                        text = tag,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tagTextColor,
-                        fontSize = 10.sp,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                    )
-                }
                 Text(
-                    text = "rev.${card.revision}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline,
-                    fontSize = 10.sp
+                    text = text,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
             }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = card.content,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            val timeMs = card.validFrom ?: card.createdAt
-            Text(
-                text = dateFormat.format(Date(timeMs)),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
-                fontSize = 9.sp
-            )
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -13,6 +13,7 @@ import kotlinx.serialization.Transient
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.isInvalidUnresumableToolMessage
 import me.rerere.ai.util.InstantSerializer
 import me.rerere.rikkahub.data.datastore.DEFAULT_ASSISTANT_ID
 import java.time.Instant
@@ -33,10 +34,13 @@ data class Conversation(
     val customSystemPrompt: String? = null,
     // Absolute path inside the workspace rootfs
     val workspaceCwd: String? = null,
+    val workspaceId: Uuid? = null,
     // 所属文件夹（助手内分组），null 表示未归入任何文件夹
     val folderId: Uuid? = null,
     @Transient
-    val newConversation: Boolean = false
+    val newConversation: Boolean = false,
+    @Transient
+    val missingMessageNodeIds: Set<String> = emptySet(),
 ) {
     val files: List<Uri>
         get() = messageNodes
@@ -108,6 +112,28 @@ data class Conversation(
         )
     }
 }
+
+internal fun Conversation.removeUnresumableToolCalls(): Conversation = copy(
+    messageNodes = messageNodes.mapNotNull { node ->
+        val currentMessage = node.currentMessage
+        if (!currentMessage.isInvalidUnresumableToolMessage()) return@mapNotNull node
+
+        val preservedParts = currentMessage.parts.filterNot { part ->
+            part is UIMessagePart.Tool && !part.isExecuted
+        }
+        if (preservedParts.isNotEmpty()) {
+            node.copy(messages = node.messages.map { message ->
+                if (message.id == currentMessage.id) message.copy(parts = preservedParts) else message
+            })
+        } else {
+            val remaining = node.messages.filterNot { it.id == currentMessage.id }
+            if (remaining.isEmpty()) null else node.copy(
+                messages = remaining,
+                selectIndex = (node.selectIndex - 1).coerceAtLeast(0),
+            )
+        }
+    }
+)
 
 @Serializable
 data class MessageNode(

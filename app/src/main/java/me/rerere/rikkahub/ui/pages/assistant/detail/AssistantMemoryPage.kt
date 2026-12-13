@@ -7,21 +7,14 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -30,12 +23,9 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,31 +33,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Add01
-import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowRight01
-import me.rerere.hugeicons.stroke.ArrowUp01
-import me.rerere.hugeicons.stroke.Brain01
-import me.rerere.hugeicons.stroke.Delete01
-import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.memory.v1.MemoryConstants
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.AssistantMemory
-import me.rerere.rikkahub.data.model.ExternalMemory
 import me.rerere.rikkahub.data.model.MemoryMode
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
-import me.rerere.rikkahub.ui.components.ui.RikkaConfirmDialog
 import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.ui.hooks.EditStateContent
-import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -82,7 +59,6 @@ import me.rerere.ai.provider.ModelType
 import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
 import me.rerere.rikkahub.ui.context.LocalSettings
-import kotlin.uuid.Uuid
 
 @Composable
 fun AssistantMemoryPage(id: String) {
@@ -92,8 +68,6 @@ fun AssistantMemoryPage(id: String) {
         }
     )
     val assistant by vm.assistant.collectAsStateWithLifecycle()
-    val memories by vm.memories.collectAsStateWithLifecycle()
-    val externalMemories by vm.externalMemories.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
@@ -115,13 +89,7 @@ fun AssistantMemoryPage(id: String) {
         AssistantMemoryContent(
             innerPadding = innerPadding,
             assistant = assistant,
-            memories = memories,
-            externalMemories = externalMemories,
             onUpdateAssistant = { vm.update(it) },
-            onDeleteMemory = { vm.deleteMemory(it) },
-            onAddMemory = { vm.addMemory(it) },
-            onUpdateMemory = { vm.updateMemory(it) },
-            onUpdateExternalMemoryIds = { vm.updateExternalMemoryIds(it) },
             onRebuildMemoryEmbeddings = { onFinish -> vm.rebuildMemoryEmbeddings(onFinish) }
         )
     }
@@ -131,13 +99,7 @@ fun AssistantMemoryPage(id: String) {
 private fun AssistantMemoryContent(
     innerPadding: PaddingValues,
     assistant: Assistant,
-    memories: List<AssistantMemory>,
-    externalMemories: List<ExternalMemory>,
     onUpdateAssistant: (Assistant) -> Unit,
-    onAddMemory: (AssistantMemory) -> Unit,
-    onUpdateMemory: (AssistantMemory) -> Unit,
-    onDeleteMemory: (AssistantMemory) -> Unit,
-    onUpdateExternalMemoryIds: (Set<Uuid>) -> Unit,
     onRebuildMemoryEmbeddings: ((Int) -> Unit) -> Unit = {},
 ) {
     val navController = LocalNavController.current
@@ -146,63 +108,6 @@ private fun AssistantMemoryContent(
     val scope = rememberCoroutineScope()
     var isRebuildingEmbeddings by remember { mutableStateOf(false) }
     val currentMode = assistant.effectiveMemoryMode
-    var showAdvancedModes by remember {
-        mutableStateOf(currentMode in listOf(MemoryMode.LEGACY_SIMPLE, MemoryMode.EXTERNAL, MemoryMode.LEGACY_BOTH))
-    }
-
-    val memoryDialogState = useEditState<AssistantMemory> {
-        if (it.id == 0) {
-            onAddMemory(it)
-        } else {
-            onUpdateMemory(it)
-        }
-    }
-    var pendingDeleteMemory by remember { mutableStateOf<AssistantMemory?>(null) }
-    var showExternalMemoryPicker by remember { mutableStateOf(false) }
-
-    // 记忆对话框 (用于旧版简单记忆)
-    memoryDialogState.EditStateContent { memory, update ->
-        AlertDialog(
-            onDismissRequest = {
-                memoryDialogState.dismiss()
-            },
-            title = {
-                Text(stringResource(R.string.assistant_page_manage_memory_title))
-            },
-            text = {
-                TextField(
-                    value = memory.content,
-                    onValueChange = {
-                        update(memory.copy(content = it))
-                    },
-                    label = {
-                        Text(stringResource(R.string.assistant_page_manage_memory_title))
-                    },
-                    minLines = 2,
-                    maxLines = 8
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        memoryDialogState.confirm()
-                    }
-                ) {
-                    Text(stringResource(R.string.assistant_page_save))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        memoryDialogState.dismiss()
-                    }
-                ) {
-                    Text(stringResource(R.string.assistant_page_cancel))
-                }
-            }
-        )
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -264,85 +169,6 @@ private fun AssistantMemoryContent(
                     )
                 }
             )
-            item(
-                headlineContent = {
-                    Text(
-                        text = if (showAdvancedModes) "收起更多模式" else "更多模式 (旧版 / 外置)...",
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                },
-                trailingContent = {
-                    Icon(
-                        imageVector = if (showAdvancedModes) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                        contentDescription = null
-                    )
-                },
-                onClick = { showAdvancedModes = !showAdvancedModes }
-            )
-            if (showAdvancedModes) {
-                if (currentMode == MemoryMode.LEGACY_BOTH) {
-                    item(
-                        headlineContent = { Text("旧版双模式组合 (简单 + 外置)") },
-                        supportingContent = { Text("当前正在同时运行旧版简单记忆与外置记忆，切换至其他模式后将不再自动组合") },
-                        trailingContent = {
-                            RadioButton(
-                                selected = true,
-                                onClick = {}
-                            )
-                        }
-                    )
-                }
-                item(
-                    headlineContent = { Text("旧版简单记忆") },
-                    supportingContent = { Text("早期简易文本列表注入方案") },
-                    trailingContent = {
-                        RadioButton(
-                            selected = currentMode == MemoryMode.LEGACY_SIMPLE,
-                            onClick = {
-                                onUpdateAssistant(
-                                    assistant.copy(
-                                        memoryMode = MemoryMode.LEGACY_SIMPLE,
-                                        enableMemory = true
-                                    )
-                                )
-                            }
-                        )
-                    },
-                    onClick = {
-                        onUpdateAssistant(
-                            assistant.copy(
-                                memoryMode = MemoryMode.LEGACY_SIMPLE,
-                                enableMemory = true
-                            )
-                        )
-                    }
-                )
-                item(
-                    headlineContent = { Text("外置记忆库 (Supabase)") },
-                    supportingContent = { Text("基于 Supabase 远程向量库的外置记忆服务") },
-                    trailingContent = {
-                        RadioButton(
-                            selected = currentMode == MemoryMode.EXTERNAL,
-                            onClick = {
-                                onUpdateAssistant(
-                                    assistant.copy(
-                                        memoryMode = MemoryMode.EXTERNAL,
-                                        enableMemory = true
-                                    )
-                                )
-                            }
-                        )
-                    },
-                    onClick = {
-                        onUpdateAssistant(
-                            assistant.copy(
-                                memoryMode = MemoryMode.EXTERNAL,
-                                enableMemory = true
-                            )
-                        )
-                    }
-                )
-            }
         }
 
         // 对应模式下的记忆配置与入口
@@ -572,7 +398,7 @@ private fun AssistantMemoryContent(
                 CardGroup(title = { Text("每日主模型整理 (Daily Consolidation)") }) {
                     item(
                         headlineContent = { Text("允许核对记忆时读取历史原话") },
-                        supportingContent = { Text("仅在模型主动调用证据工具时，读取关联记忆卡的少量原话与相邻上下文；默认关闭") },
+                        supportingContent = { Text("允许主聊天自动补充相关历史原话，也允许 AI 按需检索当前助手的历史聊天；默认关闭") },
                         trailingContent = {
                             Switch(
                                 checked = assistant.allowMemoryEvidenceRead,
@@ -603,160 +429,11 @@ private fun AssistantMemoryContent(
                 }
             }
 
-            MemoryMode.LEGACY_BOTH -> {
-                CardGroup(title = { Text("外置记忆库配置") }) {
-                    item(
-                        headlineContent = { Text("外置记忆库") },
-                        supportingContent = {
-                            val count = assistant.externalMemoryIds.size
-                            Text(if (count == 0) "未配置" else "已选择 ${count} 个记忆库")
-                        },
-                        trailingContent = {
-                            IconButton(onClick = { showExternalMemoryPicker = true }) {
-                                Icon(HugeIcons.Brain01, contentDescription = null)
-                            }
-                        },
-                        onClick = { showExternalMemoryPicker = true }
-                    )
-                }
-
-                CardGroup(title = { Text("旧版简单记忆配置") }) {
-                    item(
-                        headlineContent = { Text(stringResource(R.string.assistant_page_global_memory)) },
-                        supportingContent = {
-                            Text(text = stringResource(R.string.assistant_page_global_memory_desc))
-                        },
-                        trailingContent = {
-                            Switch(
-                                checked = assistant.useGlobalMemory,
-                                onCheckedChange = {
-                                    onUpdateAssistant(assistant.copy(useGlobalMemory = it))
-                                }
-                            )
-                        }
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.assistant_page_manage_memory_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier
-                            .padding(bottom = 8.dp)
-                            .align(Alignment.CenterStart)
-                    )
-
-                    IconButton(
-                        onClick = {
-                            memoryDialogState.open(AssistantMemory(0, ""))
-                        },
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    ) {
-                        Icon(
-                            imageVector = HugeIcons.Add01,
-                            contentDescription = null
-                        )
-                    }
-                }
-
-                memories.fastForEach { memory ->
-                    key(memory.id) {
-                        MemoryItem(
-                            memory = memory,
-                            onEditMemory = {
-                                memoryDialogState.open(it)
-                            },
-                            onDeleteMemory = {
-                                pendingDeleteMemory = it
-                            }
-                        )
-                    }
-                }
-            }
-
-            MemoryMode.EXTERNAL -> {
-                CardGroup(title = { Text("外置记忆库配置") }) {
-                    item(
-                        headlineContent = { Text("外置记忆库") },
-                        supportingContent = {
-                            val count = assistant.externalMemoryIds.size
-                            Text(if (count == 0) "未配置" else "已选择 ${count} 个记忆库")
-                        },
-                        trailingContent = {
-                            IconButton(onClick = { showExternalMemoryPicker = true }) {
-                                Icon(HugeIcons.Brain01, contentDescription = null)
-                            }
-                        },
-                        onClick = { showExternalMemoryPicker = true }
-                    )
-                }
-            }
-
-            MemoryMode.LEGACY_SIMPLE -> {
-                CardGroup(title = { Text("旧版记忆配置") }) {
-                    item(
-                        headlineContent = { Text(stringResource(R.string.assistant_page_global_memory)) },
-                        supportingContent = {
-                            Text(text = stringResource(R.string.assistant_page_global_memory_desc))
-                        },
-                        trailingContent = {
-                            Switch(
-                                checked = assistant.useGlobalMemory,
-                                onCheckedChange = {
-                                    onUpdateAssistant(assistant.copy(useGlobalMemory = it))
-                                }
-                            )
-                        }
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.assistant_page_manage_memory_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier
-                            .padding(bottom = 8.dp)
-                            .align(Alignment.CenterStart)
-                    )
-
-                    IconButton(
-                        onClick = {
-                            memoryDialogState.open(AssistantMemory(0, ""))
-                        },
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    ) {
-                        Icon(
-                            imageVector = HugeIcons.Add01,
-                            contentDescription = null
-                        )
-                    }
-                }
-
-                memories.fastForEach { memory ->
-                    key(memory.id) {
-                        MemoryItem(
-                            memory = memory,
-                            onEditMemory = {
-                                memoryDialogState.open(it)
-                            },
-                            onDeleteMemory = {
-                                pendingDeleteMemory = it
-                            }
-                        )
-                    }
-                }
-            }
-
             MemoryMode.OFF -> {
                 // 关闭模式下无需额外记忆管理项
+            }
+            else -> {
+                // 历史模式在 effectiveMemoryMode 中已归一为 OFF
             }
         }
 
@@ -819,152 +496,4 @@ private fun AssistantMemoryContent(
         }
     }
 
-    RikkaConfirmDialog(
-        show = pendingDeleteMemory != null,
-        title = stringResource(R.string.confirm_delete),
-        confirmText = stringResource(R.string.confirm),
-        dismissText = stringResource(R.string.cancel),
-        onConfirm = {
-            pendingDeleteMemory?.let(onDeleteMemory)
-            pendingDeleteMemory = null
-        },
-        onDismiss = { pendingDeleteMemory = null },
-        text = {
-            Text(
-                text = pendingDeleteMemory?.content.orEmpty(),
-                maxLines = 8,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    )
-
-    if (showExternalMemoryPicker) {
-        ExternalMemoryPickerDialog(
-            externalMemories = externalMemories,
-            selectedIds = assistant.externalMemoryIds,
-            onDismiss = { showExternalMemoryPicker = false },
-            onConfirm = { selectedIds ->
-                onUpdateExternalMemoryIds(selectedIds)
-                showExternalMemoryPicker = false
-            }
-        )
-    }
-}
-
-@Composable
-private fun ExternalMemoryPickerDialog(
-    externalMemories: List<ExternalMemory>,
-    selectedIds: Set<Uuid>,
-    onDismiss: () -> Unit,
-    onConfirm: (Set<Uuid>) -> Unit,
-) {
-    var currentSelection by remember { mutableStateOf(selectedIds) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("选择外置记忆库") },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (externalMemories.isEmpty()) {
-                    Text(
-                        text = "暂无可用的外置记忆库，请先在扩展管理中创建。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    externalMemories.forEach { memory ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(
-                                checked = memory.id in currentSelection,
-                                onCheckedChange = { checked ->
-                                    currentSelection = if (checked) {
-                                        currentSelection + memory.id
-                                    } else {
-                                        currentSelection - memory.id
-                                    }
-                                }
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = memory.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                Text(
-                                    text = memory.supabaseUrl,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(currentSelection) }) {
-                Text("确定")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        }
-    )
-}
-
-@Composable
-private fun MemoryItem(
-    memory: AssistantMemory,
-    onEditMemory: (AssistantMemory) -> Unit,
-    onDeleteMemory: (AssistantMemory) -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CustomColors.cardColorsOnSurfaceContainer
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "#${memory.id}",
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                )
-                Text(
-                    text = memory.content,
-                    maxLines = 5,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            IconButton(
-                onClick = { onEditMemory(memory) }
-            ) {
-                Icon(HugeIcons.PencilEdit01, null)
-            }
-            IconButton(
-                onClick = { onDeleteMemory(memory) }
-            ) {
-                Icon(
-                    HugeIcons.Delete01,
-                    stringResource(R.string.assistant_page_delete)
-                )
-            }
-        }
-    }
 }

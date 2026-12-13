@@ -80,7 +80,7 @@ internal fun buildMiMoVoiceDesignRequest(
     put("messages", buildJsonArray {
         add(buildJsonObject {
             put("role", "user")
-            put("content", providerSetting.voice)
+            put("content", request.voiceDescription?.takeIf { it.isNotBlank() } ?: providerSetting.voice)
         })
         add(buildJsonObject {
             put("role", "assistant")

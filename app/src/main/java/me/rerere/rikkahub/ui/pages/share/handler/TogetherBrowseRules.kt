@@ -70,7 +70,7 @@ object TogetherBrowseRules {
         return true
     }
 
-    private fun isPostUrl(platform: TogetherBrowsePlatform, url: String): Boolean {
+    internal fun isPostUrl(platform: TogetherBrowsePlatform, url: String): Boolean {
         val path = runCatching { URI(url).path.orEmpty() }.getOrDefault("")
         return when (platform) {
             TogetherBrowsePlatform.X -> Regex("^/(?:[^/]+/)?status/\\d+(?:/.*)?$").matches(path)
@@ -82,12 +82,15 @@ object TogetherBrowseRules {
         platform: TogetherBrowsePlatform,
         candidates: List<TogetherBrowseCandidate>,
         currentUrl: String,
+        keep: (String) -> Boolean = { false },
     ): List<TogetherBrowseCandidate> {
         val current = normalizeUrl(currentUrl) ?: currentUrl
         return candidates.asSequence()
             .mapNotNull { candidate ->
                 val url = normalizeUrl(candidate.url) ?: return@mapNotNull null
-                if (platformFor(url) != platform || url == current || !isPostUrl(platform, url)) return@mapNotNull null
+                if (platformFor(url) != platform || url == current ||
+                    (!isPostUrl(platform, url) && !keep(url))
+                ) return@mapNotNull null
                 candidate.copy(title = candidate.title.trim().ifBlank { url }.take(180), url = url)
             }
             .distinctBy { it.url }

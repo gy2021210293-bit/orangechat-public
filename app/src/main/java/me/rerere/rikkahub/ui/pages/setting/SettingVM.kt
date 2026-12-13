@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -13,9 +13,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.LimitedChatModels
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.datastore.StickerStorageSetting
+import me.rerere.rikkahub.data.datastore.StackChanSetting
 import me.rerere.rikkahub.data.ai.mcp.McpManager
+import kotlin.uuid.Uuid
 
 class SettingVM(
     private val settingsStore: SettingsStore,
@@ -31,12 +33,24 @@ class SettingVM(
         }
     }
 
-    fun updateStickerStorageSetting(stickerStorageSetting: StickerStorageSetting) {
+    fun updateMemoryConsolidationModel(modelId: Uuid?) {
         viewModelScope.launch {
-            settingsStore.update { settings ->
-                settings.copy(stickerStorageSetting = stickerStorageSetting)
-            }
+            settingsStore.update { it.copy(memoryConsolidationModelId = modelId) }
         }
+    }
+
+    fun updateLimitedChatModels(transform: (LimitedChatModels) -> LimitedChatModels) {
+        viewModelScope.launch {
+            settingsStore.update { it.copy(limitedChatModels = transform(it.limitedChatModels)) }
+        }
+    }
+
+    fun editStackChanSetting(transform: (StackChanSetting) -> StackChanSetting) {
+        settingsStore.editStackChanSetting(transform)
+    }
+
+    fun setAssistantCompanionEnabled(assistant: me.rerere.rikkahub.data.model.Assistant, enabled: Boolean) {
+        settingsStore.setAssistantCompanionEnabled(assistant.id, enabled)
     }
 
     fun addCustomTheme(theme: me.rerere.rikkahub.ui.theme.CustomTheme) {

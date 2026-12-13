@@ -15,6 +15,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
 import io.pebbletemplates.pebble.PebbleEngine
 import kotlinx.coroutines.flow.catch
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import me.rerere.ai.core.MessageRole
@@ -35,6 +38,7 @@ import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV2Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_COMPRESS_PROMPT
+import me.rerere.rikkahub.data.ai.prompts.migrateCompressPrompt
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_OCR_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_SUGGESTION_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
@@ -42,7 +46,6 @@ import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TRANSLATION_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.LEARNING_MODE_PROMPT
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.ai.affect.JevKeyCipher
-import me.rerere.rikkahub.data.model.StickerCatalogCache
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.ExternalMemory
 import me.rerere.rikkahub.data.model.InjectionPosition
@@ -78,7 +81,7 @@ private val Context.settingsStore by preferencesDataStore(
 
 class SettingsStore(
     context: Context,
-    scope: AppScope,
+    private val scope: AppScope,
 ) : KoinComponent {
     companion object {
         // 版本号
@@ -98,7 +101,9 @@ class SettingsStore(
         // 模型选择
         val ENABLE_WEB_SEARCH = booleanPreferencesKey("enable_web_search")
         val FAVORITE_MODELS = stringPreferencesKey("favorite_models")
+        val MEMORY_CONSOLIDATION_MODEL = stringPreferencesKey("memory_consolidation_model")
         val SELECT_MODEL = stringPreferencesKey("chat_model")
+        val LIMITED_CHAT_MODELS = stringPreferencesKey("limited_chat_models")
         val TITLE_MODEL = stringPreferencesKey("title_model")
         val TRANSLATE_MODEL = stringPreferencesKey("translate_model")
         val SUGGESTION_MODEL = stringPreferencesKey("suggestion_model")
@@ -166,12 +171,6 @@ class SettingsStore(
         // 系统工具设置
         val SYSTEM_TOOLS_SETTING = stringPreferencesKey("system_tools_setting")
 
-        // 表情包图床本地缓存（不进入设置导出）
-        val STICKER_CATALOG_CACHE = stringPreferencesKey("sticker_catalog_cache")
-
-        // 表情包图床连接设置
-        val STICKER_STORAGE_SETTING = stringPreferencesKey("sticker_storage_setting")
-
         // 主动消息设置
         val PROACTIVE_MESSAGE_SETTING = stringPreferencesKey("proactive_message_setting")
 
@@ -201,10 +200,16 @@ class SettingsStore(
 
         // 消息 FTS 索引版本（1: 引入单条消息真实 createdAt 时间戳）
         val MESSAGE_FTS_VERSION = intPreferencesKey("message_fts_version")
-        const val CURRENT_MESSAGE_FTS_VERSION = 1
+        const val CURRENT_MESSAGE_FTS_VERSION = 2
 
         // 试行期自我认识保守复核（一次性迁移标记）
         val LEGACY_TRIAL_SELF_RECONCILED = booleanPreferencesKey("legacy_trial_self_reconciled")
+
+        // Stack-chan（CoreS3 桌面机器人）连接配置
+        val STACKCHAN_SETTING = stringPreferencesKey("stackchan_setting")
+
+        // AISay 轮询唤醒
+        val AISAY_SETTING = stringPreferencesKey("aisay_setting")
     }
 
     private val dataStore = context.settingsStore
@@ -230,6 +235,10 @@ class SettingsStore(
                 } ?: emptyList(),
                 chatModelId = preferences[SELECT_MODEL]?.let { Uuid.parse(it) }
                     ?: DEFAULT_AUTO_MODEL_ID,
+                memoryConsolidationModelId = preferences[MEMORY_CONSOLIDATION_MODEL]?.let { Uuid.parse(it) },
+                limitedChatModels = preferences[LIMITED_CHAT_MODELS]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: LimitedChatModels(),
                 titleModelId = preferences[TITLE_MODEL]?.let { Uuid.parse(it) }
                     ?: DEFAULT_AUTO_MODEL_ID,
                 translateModeId = preferences[TRANSLATE_MODEL]?.let { Uuid.parse(it) }
@@ -244,7 +253,8 @@ class SettingsStore(
                 ocrModelId = preferences[OCR_MODEL]?.let { Uuid.parse(it) } ?: Uuid.random(),
                 ocrPrompt = preferences[OCR_PROMPT] ?: DEFAULT_OCR_PROMPT,
                 compressModelId = preferences[COMPRESS_MODEL]?.let { Uuid.parse(it) } ?: DEFAULT_AUTO_MODEL_ID,
-                compressPrompt = preferences[COMPRESS_PROMPT] ?: DEFAULT_COMPRESS_PROMPT,
+                compressPrompt = preferences[COMPRESS_PROMPT]?.let(::migrateCompressPrompt)
+                    ?: DEFAULT_COMPRESS_PROMPT,
                 assistantId = preferences[SELECT_ASSISTANT]?.let { Uuid.parse(it) }
                     ?: DEFAULT_ASSISTANT_ID,
                 assistantTags = preferences[ASSISTANT_TAGS]?.let {
@@ -306,9 +316,6 @@ class SettingsStore(
                 systemToolsSetting = preferences[SYSTEM_TOOLS_SETTING]?.let {
                     JsonInstant.decodeFromString(it)
                 } ?: SystemToolsSetting(),
-                stickerStorageSetting = preferences[STICKER_STORAGE_SETTING]?.let {
-                    JsonInstant.decodeFromString(it)
-                } ?: StickerStorageSetting(),
                 proactiveMessageSetting = preferences[PROACTIVE_MESSAGE_SETTING]?.let {
                     JsonInstant.decodeFromString(it)
                 } ?: ProactiveMessageSetting(),
@@ -328,6 +335,12 @@ class SettingsStore(
                 forceConfirmToolCalls = preferences[FORCE_CONFIRM_TOOL_CALLS] != false,
                 workflowHeadlessBlockSensitive = preferences[WORKFLOW_HEADLESS_BLOCK_SENSITIVE] != false,
                 autoApproveAllTools = preferences[AUTO_APPROVE_ALL_TOOLS] == true,
+                stackChanSetting = preferences[STACKCHAN_SETTING]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: StackChanSetting(),
+                aiSaySetting = preferences[AISAY_SETTING]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: me.rerere.rikkahub.data.aisay.AiSaySetting(),
             )
         }
         .map {
@@ -441,7 +454,11 @@ class SettingsStore(
             return
         }
         settingsFlow.value = settings
-        dataStore.edit { preferences ->
+        writeSettings(dataStore, settings)
+    }
+
+    internal suspend fun writeSettings(target: DataStore<Preferences>, settings: Settings) {
+        target.edit { preferences ->
             preferences[DYNAMIC_COLOR] = settings.dynamicColor
             preferences[THEME_ID] = settings.themeId
             preferences[CUSTOM_THEMES] = JsonInstant.encodeToString(settings.customThemes)
@@ -454,6 +471,13 @@ class SettingsStore(
             preferences[ENABLE_WEB_SEARCH] = settings.enableWebSearch
             preferences[FAVORITE_MODELS] = JsonInstant.encodeToString(settings.favoriteModels)
             preferences[SELECT_MODEL] = settings.chatModelId.toString()
+            val memoryModelId = settings.memoryConsolidationModelId
+            if (memoryModelId == null) {
+                preferences.remove(MEMORY_CONSOLIDATION_MODEL)
+            } else {
+                preferences[MEMORY_CONSOLIDATION_MODEL] = memoryModelId.toString()
+            }
+            preferences[LIMITED_CHAT_MODELS] = JsonInstant.encodeToString(settings.limitedChatModels)
             preferences[TITLE_MODEL] = settings.titleModelId.toString()
             preferences[TRANSLATE_MODEL] = settings.translateModeId.toString()
             preferences[SUGGESTION_MODEL] = settings.suggestionModelId.toString()
@@ -469,8 +493,15 @@ class SettingsStore(
 
             preferences[PROVIDERS] = JsonInstant.encodeToString(settings.providers)
 
+            val savedAssistants = preferences[ASSISTANTS]?.let {
+                JsonInstant.decodeFromString<List<Assistant>>(it)
+            }.orEmpty().associateBy { it.id }
             preferences[ASSISTANTS] = JsonInstant.encodeToString(settings.assistants.map { assistant ->
-                assistant.copy(affectiveJevApiKey = JevKeyCipher.encrypt(assistant.affectiveJevApiKey))
+                assistant.copy(
+                    affectiveJevApiKey = JevKeyCipher.encrypt(assistant.affectiveJevApiKey),
+                    stackChanCompanionEnabled = savedAssistants[assistant.id]?.stackChanCompanionEnabled
+                        ?: assistant.stackChanCompanionEnabled,
+                )
             })
             preferences[SELECT_ASSISTANT] = settings.assistantId.toString()
             preferences[ASSISTANT_TAGS] = JsonInstant.encodeToString(settings.assistantTags)
@@ -502,7 +533,6 @@ class SettingsStore(
             preferences[LAUNCH_COUNT] = settings.launchCount
             preferences[SPONSOR_ALERT_DISMISSED_AT] = settings.sponsorAlertDismissedAt
             preferences[SYSTEM_TOOLS_SETTING] = JsonInstant.encodeToString(settings.systemToolsSetting)
-            preferences[STICKER_STORAGE_SETTING] = JsonInstant.encodeToString(settings.stickerStorageSetting)
             preferences[PROACTIVE_MESSAGE_SETTING] = JsonInstant.encodeToString(settings.proactiveMessageSetting)
             preferences[WECHAT_BOT_SETTING] = JsonInstant.encodeToString(settings.wechatBotSetting)
             preferences[QQ_BOT_SETTING] = JsonInstant.encodeToString(settings.qqBotSetting)
@@ -512,15 +542,45 @@ class SettingsStore(
             preferences[FORCE_CONFIRM_TOOL_CALLS] = settings.forceConfirmToolCalls
             preferences[WORKFLOW_HEADLESS_BLOCK_SENSITIVE] = settings.workflowHeadlessBlockSensitive
             preferences[AUTO_APPROVE_ALL_TOOLS] = settings.autoApproveAllTools
+            preferences[AISAY_SETTING] = JsonInstant.encodeToString(settings.aiSaySetting)
         }
     }
 
-    suspend fun getStickerCatalogCache(): StickerCatalogCache? = dataStore.data.first()[STICKER_CATALOG_CACHE]
-        ?.let { cache -> runCatching { JsonInstant.decodeFromString<StickerCatalogCache>(cache) }.getOrNull() }
-
-    suspend fun updateStickerCatalogCache(cache: StickerCatalogCache) {
+    suspend fun setCalendarReplyRhythm(key: String, rhythm: ReplyRhythm?) {
         dataStore.edit { preferences ->
-            preferences[STICKER_CATALOG_CACHE] = JsonInstant.encodeToString(cache)
+            val current = preferences[STACKCHAN_SETTING]?.let {
+                JsonInstant.decodeFromString<StackChanSetting>(it)
+            } ?: StackChanSetting()
+            val values = if (rhythm == null) current.eventRhythms - key else current.eventRhythms + (key to rhythm)
+            preferences[STACKCHAN_SETTING] = JsonInstant.encodeToString(current.copy(eventRhythms = values))
+        }
+    }
+
+    fun editStackChanSetting(transform: (StackChanSetting) -> StackChanSetting) {
+        scope.launch {
+            dataStore.edit { preferences ->
+                val current = preferences[STACKCHAN_SETTING]?.let {
+                    JsonInstant.decodeFromString<StackChanSetting>(it)
+                } ?: StackChanSetting()
+                val updated = transform(current).withConnectionRevisionFrom(current)
+                preferences[STACKCHAN_SETTING] = JsonInstant.encodeToString(updated)
+            }
+        }
+    }
+
+    fun setAssistantCompanionEnabled(id: Uuid, enabled: Boolean) {
+        scope.launch {
+            editAssistant(id) { it.copy(stackChanCompanionEnabled = enabled) }
+        }
+    }
+
+    suspend fun editAssistant(id: Uuid, transform: (Assistant) -> Assistant) {
+        dataStore.edit { preferences ->
+            val assistants = preferences[ASSISTANTS]?.let { JsonInstant.decodeFromString<List<Assistant>>(it) }
+                .orEmpty().ifEmpty { DEFAULT_ASSISTANTS }
+            preferences[ASSISTANTS] = JsonInstant.encodeToString(
+                assistants.map { assistant -> if (assistant.id == id) transform(assistant) else assistant }
+            )
         }
     }
 
@@ -634,6 +694,8 @@ data class Settings(
     val enableWebSearch: Boolean = false,
     val favoriteModels: List<Uuid> = emptyList(),
     val chatModelId: Uuid = Uuid.random(),
+    val memoryConsolidationModelId: Uuid? = null,
+    val limitedChatModels: LimitedChatModels = LimitedChatModels(),
     val titleModelId: Uuid = Uuid.random(),
     val imageGenerationModelId: Uuid = Uuid.random(),
     val titlePrompt: String = DEFAULT_TITLE_PROMPT,
@@ -672,7 +734,6 @@ data class Settings(
     val launchCount: Int = 0,
     val sponsorAlertDismissedAt: Int = 0,
     val systemToolsSetting: SystemToolsSetting = SystemToolsSetting(),
-    val stickerStorageSetting: StickerStorageSetting = StickerStorageSetting(),
     val proactiveMessageSetting: ProactiveMessageSetting = ProactiveMessageSetting(),
     val wechatBotSetting: WechatBotSetting = WechatBotSetting(),
     val qqBotSetting: QqBotSetting = QqBotSetting(),
@@ -682,6 +743,8 @@ data class Settings(
     val forceConfirmToolCalls: Boolean = true,
     val workflowHeadlessBlockSensitive: Boolean = true,
     val autoApproveAllTools: Boolean = false,
+    val stackChanSetting: StackChanSetting = StackChanSetting(),
+    val aiSaySetting: me.rerere.rikkahub.data.aisay.AiSaySetting = me.rerere.rikkahub.data.aisay.AiSaySetting(),
 ) {
     companion object {
         // 构造一个用于初始化的settings, 但它不能用于保存，防止使用初始值存储
@@ -757,6 +820,8 @@ data class DisplaySetting(
     val drawerBackgroundPath: String = "",
     // 侧边栏元素透明度
     val drawerItemAlpha: Float = 1f,
+    // 侧边栏应用网格顺序（入口 ID）
+    val drawerEntryOrder: List<String> = emptyList(),
     // 颜色自定义
     val chatTextColor: Long? = null,
     val globalTextColor: Long? = null,
@@ -797,6 +862,12 @@ data class BackupReminderConfig(
     val enabled: Boolean = false,
     val intervalDays: Int = 7,
     val lastBackupTime: Long = 0L,
+)
+
+@Serializable
+data class LimitedChatModels(
+    val enabled: Boolean = false,
+    val candidateIds: List<Uuid> = emptyList(),
 )
 
 fun Settings.isNotConfigured() = providers.all { it.models.isEmpty() }

@@ -42,6 +42,7 @@ data class AutonomousWakeStateEntity(
     @PrimaryKey @ColumnInfo(name = "assistant_id") val assistantId: String,
     @ColumnInfo(name = "current_item") val currentItem: String = "",
     @ColumnInfo(name = "latest_run_id") val latestRunId: String = "",
+    @ColumnInfo(name = "uncertain_tool_keys_json", defaultValue = "[]") val uncertainToolKeysJson: String = "[]",
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
 )
 
@@ -56,6 +57,9 @@ data class AutonomousItemEntity(
     val progress: String = "",
     val status: String = "active",
     @ColumnInfo(name = "resume_at") val resumeAt: String? = null,
+    @ColumnInfo(name = "recurrence_type", defaultValue = "none") val recurrenceType: String = "none",
+    @ColumnInfo(name = "recurrence_day_of_week") val recurrenceDayOfWeek: Int? = null,
+    @ColumnInfo(name = "recurrence_time") val recurrenceTime: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
 )
@@ -64,6 +68,8 @@ data class AutonomousItemEntity(
 data class AutonomousWakePlanEntity(
     @PrimaryKey @ColumnInfo(name = "assistant_id") val assistantId: String,
     @ColumnInfo(name = "autonomous_candidate_at") val autonomousCandidateAt: Long,
+    @ColumnInfo(name = "requested_autonomous_at") val requestedAutonomousAt: Long? = null,
+    @ColumnInfo(name = "user_not_before_at") val userNotBeforeAt: Long? = null,
     @ColumnInfo(name = "item_candidate_at") val itemCandidateAt: Long? = null,
     @ColumnInfo(name = "scheduled_at") val scheduledAt: Long,
     val source: String,
@@ -71,6 +77,7 @@ data class AutonomousWakePlanEntity(
     val version: Long,
     val status: String = "scheduled",
     @ColumnInfo(name = "running_version") val runningVersion: Long? = null,
+    @ColumnInfo(name = "autonomous_source") val autonomousSource: String? = null,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
 )
 

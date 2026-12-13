@@ -24,8 +24,11 @@ fun ToggleSurface(
     onClick: () -> Unit = {},
     content: @Composable () -> Unit
 ) {
-    val contentColor =
-        if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    val contentColor = if (checked) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+    }
     Surface(
         onClick = onClick,
         color = Color.Transparent,

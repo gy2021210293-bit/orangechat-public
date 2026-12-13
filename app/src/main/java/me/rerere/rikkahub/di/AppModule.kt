@@ -25,6 +25,10 @@ import org.koin.dsl.module
 
 val appModule = module {
     single<Json> { JsonInstant }
+    single { get<me.rerere.rikkahub.data.db.AppDatabase>().insightDao() }
+    single { me.rerere.rikkahub.data.insight.InsightPoolService(get<me.rerere.rikkahub.data.db.AppDatabase>().insightDao()) }
+    single { me.rerere.rikkahub.data.insight.InsightCollector(get(), get(), get(), get(), get()) }
+    single { me.rerere.rikkahub.data.insight.InsightCurator(get(), get(), get(), get(), get()) }
 
     single {
         Highlighter(get())
@@ -34,8 +38,10 @@ val appModule = module {
         AppEventBus()
     }
 
+    single { me.rerere.rikkahub.service.ConversationJumpNavigator(get(), get()) }
+
     single { me.rerere.rikkahub.data.service.DynamicContextMonitor(get()) }
-    single { me.rerere.rikkahub.data.service.DynamicContextProvider(get(), get()) }
+    single { me.rerere.rikkahub.data.service.DynamicContextProvider(get(), get(), get()) }
     single { me.rerere.rikkahub.data.service.ChatImageGenerationService(get(), get(), get(), get()) }
 
     // Workflows: AgentRun ledger (no-op stub), repository, engine, trigger registry.
@@ -86,6 +92,7 @@ val appModule = module {
 
     // 网易云音乐客户端与共听会话管理器
     single { me.rerere.rikkahub.data.music.NeteaseMusicClient(get()) }
+    single { me.rerere.rikkahub.data.studio.StudioStore(get(), get(), get()) }
     single {
         me.rerere.rikkahub.data.music.MusicSessionManager(
             context = get(),
@@ -106,8 +113,19 @@ val appModule = module {
     }
 
     single {
+        me.rerere.rikkahub.data.ai.ChatImageAssetService.create(
+            context = get(),
+            memoryImageService = get(),
+            imageDownloader = me.rerere.rikkahub.ui.pages.share.handler.SharedPostImageDownloader(get()),
+        )
+    }
+
+    single {
         me.rerere.rikkahub.data.ai.tools.XiaohongshuBackgroundBrowser(
             context = get(),
+            imageDownloader = me.rerere.rikkahub.ui.pages.share.handler.SharedPostImageDownloader(get()),
+            filesManager = get(),
+            chatImageAssetService = get(),
         )
     }
 
@@ -126,9 +144,42 @@ val appModule = module {
             memoryEmbeddingService = get(),
             conversationRepository = getOrNull(),
             desireRepository = getOrNull(),
+            autonomousWakeScheduler = getOrNull(),
             xiaohongshuBrowser = get(),
+            memoryImageService = get(),
+            dietRepository = get(),
+            periodRepository = get(),
+            dailyCheckinRepository = get(),
+            journalWeatherService = get(),
+            insightPoolService = get(),
+            studioStore = get(),
+            studioMusic = get(),
+            chatImageAssetService = get(),
         )
     }
+
+    single {
+        me.rerere.rikkahub.data.journal.JournalWeatherService(
+            client = get(),
+            json = get(),
+        )
+    }
+
+    single {
+        me.rerere.rikkahub.data.memory.v1.MemoryImageService(
+            context = get(),
+            dao = get<me.rerere.rikkahub.data.db.AppDatabase>().memoryImageDao(),
+            settingsStore = get(),
+            providerManager = get(),
+            embeddingService = get(),
+            appScope = get<AppScope>(),
+            json = get(),
+        )
+    }
+
+    single { me.rerere.rikkahub.data.diet.DietRepository(get()) }
+    single { me.rerere.rikkahub.data.period.PeriodRepository(get(), get()) }
+    single { me.rerere.rikkahub.data.checkin.DailyCheckinRepository(get(), get()) }
 
     single {
         UpdateChecker(get())
@@ -162,6 +213,8 @@ val appModule = module {
         )
     }
 
+    single { me.rerere.rikkahub.data.ai.tools.WorkspaceAgent(get(), get(), get(), get(), get(), get()) }
+
     single {
         ChatService(
             context = get(),
@@ -179,6 +232,7 @@ val appModule = module {
             pluginToolProvider = get(),
             pluginLoader = get(),
             workspaceRepository = get(),
+            workspaceAgent = get(),
             memoryBankService = get(),
             folderRepository = get(),
             toolSurfaceBuilder = get(),
@@ -186,6 +240,10 @@ val appModule = module {
             affectiveRepository = getOrNull(),
             jevEventClassifier = getOrNull(),
             desireScheduler = getOrNull(),
+            autonomousWakeScheduler = getOrNull(),
+            memoryImageService = get(),
+            usageRecorder = get(),
+            conversationJumpNavigator = get(),
         )
     }
 

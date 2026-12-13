@@ -15,6 +15,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.ai.core.MessageRole
 import java.time.Instant
 import kotlinx.datetime.toInstant
 
@@ -43,7 +44,7 @@ class MessageFtsManager(private val database: AppDatabase) {
      * 不必要的调度切换。调用方（ConversationRepository）已经是 suspend 函数，天然运行在
      * 非主线程的协程里，不需要这里再兜底。
      */
-    suspend fun indexConversation(conversation: Conversation) {
+    suspend fun indexConversation(conversation: Conversation, throwOnFailure: Boolean = false) {
         try {
             database.withTransaction {
                 val conversationId = conversation.id.toString()
@@ -72,6 +73,7 @@ class MessageFtsManager(private val database: AppDatabase) {
             }
         } catch (e: Exception) {
             Log.e(TAG, "indexConversation failed, conversationId=${conversation.id}", e)
+            if (throwOnFailure) throw e
         }
     }
 
@@ -138,18 +140,33 @@ class MessageFtsManager(private val database: AppDatabase) {
         }
     }
 
-    suspend fun deleteAll() = withContext(Dispatchers.IO) {
+    suspend fun deleteAll(throwOnFailure: Boolean = false) = withContext(Dispatchers.IO) {
         try {
             database.withTransaction {
                 db.execSQL("DELETE FROM message_fts")
             }
         } catch (e: Exception) {
             Log.e(TAG, "deleteAll failed", e)
+            if (throwOnFailure) throw e
         }
     }
 
-    suspend fun search(keyword: String): List<MessageSearchResult> = withContext(Dispatchers.IO) {
+    suspend fun search(
+        keyword: String,
+        assistantId: String? = null,
+    ): List<MessageSearchResult> = withContext(Dispatchers.IO) {
         val results = mutableListOf<MessageSearchResult>()
+        val assistantFilter = if (assistantId != null) {
+            """
+            AND EXISTS (
+                SELECT 1 FROM conversationentity AS conversation
+                WHERE conversation.id = message_fts.conversation_id
+                  AND conversation.assistant_id = ?
+            )
+            """.trimIndent()
+        } else {
+            ""
+        }
         try {
             val cursor = db.query(
                 """
@@ -157,10 +174,11 @@ class MessageFtsManager(private val database: AppDatabase) {
                        simple_snippet(message_fts, 0, '[', ']', '...', 30) AS snippet
                 FROM message_fts
                 WHERE text MATCH jieba_query(?)
+                $assistantFilter
                 ORDER BY rank, update_at DESC
                 LIMIT 50
                 """.trimIndent(),
-                arrayOf(keyword)
+                if (assistantId != null) arrayOf(keyword, assistantId) else arrayOf(keyword)
             )
             Log.i(TAG, "search: $keyword")
             cursor.use {
@@ -188,52 +206,51 @@ class MessageFtsManager(private val database: AppDatabase) {
      *
      * @param query 搜索词或短语
      * @param assistantId 所属助手 ID
-     * @param sinceEpochMilli 起始时间戳（如近 90 天）
+     * @param sinceEpochMilli 可选起始时间戳
+     * @param untilEpochMilli 可选结束时间戳
      * @param excludeMessageId 需排除的消息 ID（如当前轮次输入）
      * @param limit 返回条数上限
+     * @param offset 分页偏移
      */
     suspend fun searchEvidence(
         query: String,
         assistantId: String,
-        sinceEpochMilli: Long,
+        sinceEpochMilli: Long? = null,
+        untilEpochMilli: Long? = null,
         excludeMessageId: String? = null,
         limit: Int = 10,
+        offset: Int = 0,
     ): List<MessageSearchResult> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext emptyList()
         val results = mutableListOf<MessageSearchResult>()
         try {
-            val sql = if (excludeMessageId != null) {
-                """
+            val filters = buildList {
+                add("conversationentity.assistant_id = ?")
+                sinceEpochMilli?.let { add("CAST(message_fts.update_at AS INTEGER) >= ?") }
+                untilEpochMilli?.let { add("CAST(message_fts.update_at AS INTEGER) <= ?") }
+                excludeMessageId?.let { add("message_fts.message_id != ?") }
+            }.joinToString("\n                  AND ")
+            val sql = """
                 SELECT message_fts.node_id, message_fts.message_id, message_fts.conversation_id, message_fts.title, message_fts.update_at,
                        simple_snippet(message_fts, 0, '[', ']', '...', 30) AS snippet
                 FROM message_fts
                 INNER JOIN conversationentity ON conversationentity.id = message_fts.conversation_id
                 WHERE message_fts.text MATCH jieba_query(?)
-                  AND conversationentity.assistant_id = ?
-                  AND CAST(message_fts.update_at AS INTEGER) >= ?
-                  AND message_fts.message_id != ?
+                  AND $filters
                 ORDER BY message_fts.rank, message_fts.update_at DESC
                 LIMIT ?
-                """.trimIndent()
-            } else {
-                """
-                SELECT message_fts.node_id, message_fts.message_id, message_fts.conversation_id, message_fts.title, message_fts.update_at,
-                       simple_snippet(message_fts, 0, '[', ']', '...', 30) AS snippet
-                FROM message_fts
-                INNER JOIN conversationentity ON conversationentity.id = message_fts.conversation_id
-                WHERE message_fts.text MATCH jieba_query(?)
-                  AND conversationentity.assistant_id = ?
-                  AND CAST(message_fts.update_at AS INTEGER) >= ?
-                ORDER BY message_fts.rank, message_fts.update_at DESC
-                LIMIT ?
-                """.trimIndent()
-            }
-            val args = if (excludeMessageId != null) {
-                arrayOf(trimmed, assistantId, sinceEpochMilli.toString(), excludeMessageId, limit.toString())
-            } else {
-                arrayOf(trimmed, assistantId, sinceEpochMilli.toString(), limit.toString())
-            }
+                OFFSET ?
+            """.trimIndent()
+            val args = buildList {
+                add(trimmed)
+                add(assistantId)
+                sinceEpochMilli?.let { add(it.toString()) }
+                untilEpochMilli?.let { add(it.toString()) }
+                excludeMessageId?.let { add(it) }
+                add(limit.toString())
+                add(offset.coerceAtLeast(0).toString())
+            }.toTypedArray()
 
             val cursor = db.query(sql, args)
             cursor.use {
@@ -257,7 +274,8 @@ class MessageFtsManager(private val database: AppDatabase) {
     }
 }
 
-private fun UIMessage.extractFtsText(): String =
-    parts.filterIsInstance<UIMessagePart.Text>()
-        .joinToString("\n") { it.text }
-        .take(10_000)
+internal fun UIMessage.extractFtsText(): String =
+    if (role == MessageRole.USER || role == MessageRole.ASSISTANT) {
+        parts.filterIsInstance<UIMessagePart.Text>()
+            .joinToString("\n") { it.text }
+    } else ""

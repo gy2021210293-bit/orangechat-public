@@ -34,6 +34,8 @@ data class NeteaseSong(
     val artists: String,
     val album: String,
     val coverUrl: String,
+    val durationMs: Long? = null,
+    val popularity: Double? = null,
 )
 
 @Serializable
@@ -135,19 +137,173 @@ open class NeteaseMusicClient(
 
     open suspend fun searchSongs(keyword: String, limit: Int = 10): List<NeteaseSong> = withContext(Dispatchers.IO) {
         require(keyword.isNotBlank()) { "搜索内容不能为空" }
-        val response = postWeapi(
-            "/weapi/cloudsearch/get/web",
-            mapOf("s" to keyword, "type" to "1", "offset" to "0", "limit" to limit.coerceIn(1, 30).toString(), "total" to "true")
-        )
+        val request = Request.Builder()
+            .url("https://music.163.com/api/cloudsearch/pc")
+            .header("Referer", "https://music.163.com/")
+            .header("User-Agent", USER_AGENT)
+            .post(FormBody.Builder()
+                .add("s", keyword)
+                .add("type", "1")
+                .add("offset", "0")
+                .add("limit", limit.coerceIn(1, 30).toString())
+                .build())
+            .build()
+        val response = client.newCall(request).execute().use { httpResponse ->
+            if (!httpResponse.isSuccessful) {
+                throw NeteaseMusicException("网易云搜索请求失败（HTTP ${httpResponse.code}）")
+            }
+            val json = runCatching { JSONObject(httpResponse.body.string()) }
+                .getOrElse { throw NeteaseMusicException("网易云搜索返回了无法识别的数据") }
+            if (json.optInt("code", -1) != 200) {
+                throw NeteaseMusicException(json.optString("message").ifBlank {
+                    "网易云搜索请求失败（${json.optInt("code", -1)}）"
+                })
+            }
+            json
+        }
         val songs = response.optJSONObject("result")?.optJSONArray("songs") ?: JSONArray()
         (0 until songs.length()).mapNotNull { index -> songs.optJSONObject(index)?.toSong() }
     }
 
-    suspend fun getMyPlaylists(limit: Int = Int.MAX_VALUE): List<NeteasePlaylist> = withContext(Dispatchers.IO) {
+    @Volatile
+    private var cachedUserId: Long? = null
+
+    suspend fun getUserId(): Long = withContext(Dispatchers.IO) {
+        cachedUserId?.let { return@withContext it }
         val status = postWeapi("/weapi/w/nuser/account/get", emptyMap())
         val profile = status.optJSONObject("profile") ?: status.optJSONObject("data")?.optJSONObject("profile")
-        val userId = profile?.optLong("userId")
-            ?.takeIf { it > 0L } ?: throw NeteaseMusicException("登录状态无效或 Cookie 已过期")
+        val uid = profile?.optLong("userId")?.takeIf { it > 0L }
+            ?: throw NeteaseMusicException("登录状态无效或 Cookie 已过期")
+        cachedUserId = uid
+        uid
+    }
+
+    /** 网易云账号自己的每日推荐，不是橘瓣的今日私选。 */
+    suspend fun getAccountDailyRecommendations(): List<NeteaseSong> = withContext(Dispatchers.IO) {
+        val response = postWeapi("/weapi/v3/discovery/recommend/songs", emptyMap())
+        val code = response.optInt("code", -1)
+        if (code != 200) throw NeteaseMusicException("网易云每日推荐请求失败（返回码 $code）")
+        val songs = response.optJSONObject("data")?.optJSONArray("dailySongs")
+            ?: response.optJSONArray("recommend")
+            ?: response.optJSONObject("data")?.optJSONArray("recommend")
+            ?: throw NeteaseMusicException("网易云每日推荐响应缺少歌曲列表")
+        val recommendations = (0 until songs.length()).mapNotNull { songs.optJSONObject(it)?.toSong() }
+            .filter { it.id > 0 && it.name.isNotBlank() }
+        if (recommendations.isEmpty()) {
+            val detail = if (songs.length() == 0) "歌曲列表为空" else "歌曲列表中没有有效歌曲"
+            throw NeteaseMusicException("网易云每日推荐：$detail")
+        }
+        recommendations
+    }
+
+    @Volatile
+    private var cachedLikedSongIds: Set<Long>? = null
+
+    fun getCachedLikedSongIds(): Set<Long>? = cachedLikedSongIds
+
+    open suspend fun getLikedSongIds(forceRefresh: Boolean = false): Set<Long> = withContext(Dispatchers.IO) {
+        if (!forceRefresh) {
+            cachedLikedSongIds?.let { return@withContext it }
+        }
+        val uid = getUserId()
+        val response = postWeapi("/weapi/song/like/get", mapOf("uid" to uid.toString()))
+        val idsArray = response.optJSONArray("ids") ?: JSONArray()
+        val set = linkedSetOf<Long>()
+        for (index in 0 until idsArray.length()) {
+            val id = idsArray.optLong(index)
+            if (id > 0L) set.add(id)
+        }
+        cachedLikedSongIds = set
+        set
+    }
+
+    @Volatile
+    private var cachedLikedPlaylistId: Long? = null
+
+    suspend fun getLikedPlaylistId(): Long = withContext(Dispatchers.IO) {
+        cachedLikedPlaylistId?.let { return@withContext it }
+        val uid = getUserId()
+        val response = postWeapi(
+            "/weapi/user/playlist",
+            mapOf("uid" to uid.toString(), "limit" to "30", "offset" to "0", "includeVideo" to "true")
+        )
+        val playlists = response.optJSONArray("playlist") ?: JSONArray()
+        for (i in 0 until playlists.length()) {
+            val item = playlists.optJSONObject(i) ?: continue
+            val specialType = item.optInt("specialType", 0)
+            val name = item.optString("name")
+            val isOwned = item.optLong("userId", item.optJSONObject("creator")?.optLong("userId") ?: 0L) == uid
+            if (isOwned && (specialType == 5 || name.contains("喜欢的音乐"))) {
+                val pid = item.optLong("id")
+                if (pid > 0L) {
+                    cachedLikedPlaylistId = pid
+                    return@withContext pid
+                }
+            }
+        }
+        val firstOwned = (0 until playlists.length())
+            .mapNotNull { playlists.optJSONObject(it) }
+            .firstOrNull { it.optLong("userId") == uid }
+            ?.optLong("id") ?: throw NeteaseMusicException("未能找到你的【我喜欢的音乐】歌单")
+        cachedLikedPlaylistId = firstOwned
+        firstOwned
+    }
+
+    open suspend fun likeSong(songId: Long, like: Boolean): Boolean = withContext(Dispatchers.IO) {
+        require(songId > 0L) { "歌曲 ID 无效" }
+        // 优先通过 Web 端标准的歌单歌曲增删接口操作【我喜欢的音乐】（完全规避 radio/like 的反作弊网络风控）
+        val playlistId = runCatching { getLikedPlaylistId() }.getOrNull()
+        if (playlistId != null && playlistId > 0L) {
+            val op = if (like) "add" else "del"
+            val response = runCatching {
+                postWeapi(
+                    "/weapi/playlist/manipulate/tracks",
+                    mapOf(
+                        "op" to op,
+                        "pid" to playlistId.toString(),
+                        "trackIds" to "[$songId]",
+                        "imme" to "true"
+                    )
+                )
+            }.getOrNull()
+
+            val code = response?.optInt("code", -1) ?: -1
+            if (code == 200 || (like && code == 502)) {
+                cachedLikedSongIds?.let { current ->
+                    cachedLikedSongIds = if (like) current + songId else current - songId
+                }
+                return@withContext true
+            }
+        }
+
+        // 兜底尝试 radio/like
+        val fallbackResponse = postWeapi(
+            "/weapi/radio/like?alg=itembased&trackId=$songId&like=$like&time=3",
+            mapOf(
+                "trackId" to songId.toString(),
+                "like" to like.toString(),
+                "time" to "3",
+                "alg" to "itembased",
+            )
+        )
+        val success = fallbackResponse.optInt("code") == 200
+        if (success) {
+            cachedLikedSongIds?.let { current ->
+                cachedLikedSongIds = if (like) current + songId else current - songId
+            }
+        }
+        success
+    }
+
+    open suspend fun getSimilarSongs(songId: Long): List<NeteaseSong> = withContext(Dispatchers.IO) {
+        require(songId > 0L) { "歌曲 ID 无效" }
+        val response = postWeapi("/weapi/v1/discovery/simiSong", mapOf("songid" to songId.toString()))
+        val songs = response.optJSONArray("songs") ?: JSONArray()
+        (0 until songs.length()).mapNotNull { index -> songs.optJSONObject(index)?.toSong() }
+    }
+
+    suspend fun getMyPlaylists(limit: Int = Int.MAX_VALUE): List<NeteasePlaylist> = withContext(Dispatchers.IO) {
+        val userId = getUserId()
         val allPlaylists = linkedMapOf<Long, NeteasePlaylist>()
         var offset = 0
         while (allPlaylists.size < limit) {
@@ -372,11 +528,14 @@ open class NeteaseMusicClient(
             .add("params", encrypted.first)
             .add("encSecKey", encrypted.second)
             .build()
+        val separator = if (path.contains("?")) "&" else "?"
         val request = Request.Builder()
-            .url("https://music.163.com$path?csrf_token=${URLEncoder.encode(csrf, "UTF-8")}")
+            .url("https://music.163.com$path${separator}csrf_token=${URLEncoder.encode(csrf, "UTF-8")}")
             .header("Cookie", cookie)
             .header("Referer", "https://music.163.com/")
             .header("User-Agent", USER_AGENT)
+            .header("X-Real-IP", "118.89.204.198")
+            .header("X-Forwarded-For", "118.89.204.198")
             .post(form)
             .build()
         val response = client.newCall(request).execute()
@@ -421,6 +580,8 @@ open class NeteaseMusicClient(
             .header("Cookie", "os=pc; appver=8.0.0; MUSIC_U=$musicU")
             .header("Referer", "https://music.163.com/")
             .header("User-Agent", USER_AGENT)
+            .header("X-Real-IP", "118.89.204.198")
+            .header("X-Forwarded-For", "118.89.204.198")
             .post(FormBody.Builder().add("params", params).build())
             .build()
         client.newCall(request).execute().use { response ->
@@ -441,6 +602,12 @@ open class NeteaseMusicClient(
             artists = artists,
             album = albumObject.optString("name"),
             coverUrl = albumObject.optString("picUrl"),
+            durationMs = when {
+                has("dt") -> optLong("dt")
+                has("duration") -> optLong("duration")
+                else -> null
+            },
+            popularity = if (has("pop")) optDouble("pop") else null,
         )
     }
 

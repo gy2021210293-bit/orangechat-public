@@ -8,7 +8,6 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert01
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.ui.theme.ChatFrostedAlertDialog
 
 // 消息节点数量警告阈值
 const val MESSAGE_NODE_WARNING_THRESHOLD = 768
@@ -67,7 +67,7 @@ fun ConversationSizeWarningDialog(
     sizeInfo: ConversationSizeInfo,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    ChatFrostedAlertDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(

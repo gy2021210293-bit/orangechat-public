@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -31,6 +31,7 @@ import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.memory.v1.MemoryImageService
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.utils.JsonInstant
@@ -46,6 +47,7 @@ class ConversationRepository(
     private val database: AppDatabase,
     private val filesManager: FilesManager,
     private val messageFtsManager: MessageFtsManager,
+    private val memoryImageService: MemoryImageService,
 ) {
     companion object {
         private const val PAGE_SIZE = 20
@@ -234,7 +236,10 @@ class ConversationRepository(
         val entity = conversationDAO.getConversationById(uuid.toString())
         return if (entity != null) {
             val nodes = loadMessageNodes(entity.id)
-            conversationEntityToConversation(entity, nodes)
+            val conversation = conversationEntityToConversation(entity, nodes)
+            val loadedIds = conversation.messageNodes.map { it.id.toString() }.toSet()
+            val missingIds = messageNodeDAO.getNodeIdsOfConversation(entity.id).toSet() - loadedIds
+            conversation.copy(missingMessageNodeIds = missingIds)
         } else null
     }
 
@@ -332,13 +337,25 @@ class ConversationRepository(
                 )
 
                 // 只查 id，不碰 messages 列，避免因个别行 blob 过大导致这里直接抛异常
-                val existingIds = messageNodeDAO.getNodeIdsOfConversation(conversation.id.toString()).toSet()
+                val existingPositions = if (conversation.missingMessageNodeIds.isNotEmpty()) {
+                    messageNodeDAO.getNodePositionsOfConversation(conversation.id.toString())
+                } else {
+                    emptyList()
+                }
+                val existingIds = if (existingPositions.isNotEmpty()) {
+                    existingPositions.map { it.id }.toSet()
+                } else {
+                    messageNodeDAO.getNodeIdsOfConversation(conversation.id.toString()).toSet()
+                }
+                val existingIndices = existingPositions.associate { it.id to it.nodeIndex }
+                var nextIndex = (existingPositions.maxOfOrNull { it.nodeIndex } ?: -1) + 1
 
                 val newEntities = conversation.messageNodes.mapIndexed { index, node ->
                     MessageNodeEntity(
                         id = node.id.toString(),
                         conversationId = conversation.id.toString(),
-                        nodeIndex = index,
+                        nodeIndex = if (existingPositions.isEmpty()) index
+                            else existingIndices[node.id.toString()] ?: nextIndex++,
                         messages = JsonInstant.encodeToString(node.messages),
                         selectIndex = node.selectIndex
                     )
@@ -369,7 +386,7 @@ class ConversationRepository(
                 val toUpsert = newEntities.filter { newEntity ->
                     existingById[newEntity.id] != newEntity
                 }
-                val toDeleteIds = existingIds - newById.keys
+                val toDeleteIds = (existingIds - newById.keys) - conversation.missingMessageNodeIds
 
                 if (toDeleteIds.isNotEmpty()) {
                     messageNodeDAO.deleteByIds(toDeleteIds.toList())
@@ -395,6 +412,43 @@ class ConversationRepository(
         }
     }
 
+    suspend fun appendMessageNodes(
+        conversation: Conversation,
+        nodes: List<MessageNode>,
+    ) {
+        if (nodes.isEmpty()) return
+        val conversationIdString = conversation.id.toString()
+        val insertedNodes = database.withTransaction {
+            val conversationExists = conversationDAO.existsById(conversationIdString)
+            if (conversationExists) {
+                conversationDAO.updateUpdateAt(conversationIdString, conversation.updateAt.toEpochMilli())
+            } else {
+                conversationDAO.insert(conversationToConversationEntity(conversation.copy(messageNodes = emptyList())))
+            }
+            val nodesToInsert = if (conversationExists) nodes else conversation.messageNodes
+            val nextIndex = messageNodeDAO.getNextNodeIndex(conversationIdString)
+            messageNodeDAO.insertAll(
+                nodesToInsert.mapIndexed { index, node ->
+                    MessageNodeEntity(
+                        id = node.id.toString(),
+                        conversationId = conversationIdString,
+                        nodeIndex = nextIndex + index,
+                        messages = JsonInstant.encodeToString(node.messages),
+                        selectIndex = node.selectIndex,
+                    )
+                }
+            )
+            nodesToInsert
+        }
+        messageFtsManager.reindexNodes(
+            conversationId = conversationIdString,
+            conversationTitle = conversation.title,
+            updateAt = conversation.updateAt,
+            changedNodeIds = insertedNodes.map { it.id.toString() }.toSet(),
+            currentNodes = insertedNodes,
+        )
+    }
+
     suspend fun deleteConversation(conversation: Conversation) {
         try {
             // 获取完整的 Conversation（包含 messageNodes）以正确清理文件
@@ -404,6 +458,7 @@ class ConversationRepository(
                 conversation
             }
             messageFtsManager.deleteConversation(conversation.id.toString())
+            memoryImageService.deleteConversationImages(conversation.id.toString())
             database.withTransaction {
                 // message_node 会通过 CASCADE 自动删除
                 conversationDAO.delete(
@@ -417,18 +472,37 @@ class ConversationRepository(
         }
     }
 
-    suspend fun searchMessages(keyword: String) = messageFtsManager.search(keyword)
+    suspend fun searchMessages(
+        keyword: String,
+        assistantId: Uuid? = null,
+    ) = messageFtsManager.search(keyword, assistantId?.toString())
+
+    suspend fun searchAssistantMessages(
+        keyword: String,
+        assistantId: Uuid,
+        fromEpochMilli: Long? = null,
+        untilEpochMilli: Long? = null,
+        limit: Int = 10,
+        offset: Int = 0,
+    ) = messageFtsManager.searchEvidence(
+        query = keyword,
+        assistantId = assistantId.toString(),
+        sinceEpochMilli = fromEpochMilli,
+        untilEpochMilli = untilEpochMilli,
+        limit = limit,
+        offset = offset,
+    )
 
     suspend fun rebuildAllIndexes(onProgress: (current: Int, total: Int) -> Unit = { _, _ -> }) {
         try {
-            messageFtsManager.deleteAll()
+            messageFtsManager.deleteAll(throwOnFailure = true)
             val allIds = conversationDAO.getAllIds()
             val total = allIds.size
             allIds.forEachIndexed { index, id ->
                 val entity = conversationDAO.getConversationById(id) ?: return@forEachIndexed
                 val nodes = loadMessageNodes(entity.id)
                 val conversation = conversationEntityToConversation(entity, nodes)
-                messageFtsManager.indexConversation(conversation)
+                messageFtsManager.indexConversation(conversation, throwOnFailure = true)
                 onProgress(index + 1, total)
             }
         } catch (e: Exception) {
@@ -456,6 +530,8 @@ class ConversationRepository(
             isPinned = conversation.isPinned,
             customSystemPrompt = conversation.customSystemPrompt ?: "",
             folderId = conversation.folderId?.toString() ?: "",
+            workspaceId = conversation.workspaceId?.toString(),
+            workspaceCwd = conversation.workspaceCwd,
         )
     }
 
@@ -474,6 +550,8 @@ class ConversationRepository(
             isPinned = conversationEntity.isPinned,
             customSystemPrompt = conversationEntity.customSystemPrompt.ifEmpty { null },
             folderId = conversationEntity.folderId.ifEmpty { null }?.let { Uuid.parse(it) },
+            workspaceId = conversationEntity.workspaceId?.let(Uuid::parse),
+            workspaceCwd = conversationEntity.workspaceCwd,
         )
     }
 
@@ -497,6 +575,10 @@ class ConversationRepository(
     /**
      * 单列更新会话的文件夹归属，folderId 为 null 表示移出文件夹（未归类）。
      */
+    suspend fun updateWorkspace(id: Uuid, workspaceId: Uuid?, cwd: String?) {
+        conversationDAO.updateWorkspace(id.toString(), workspaceId?.toString(), cwd)
+    }
+
     suspend fun updateConversationFolderId(conversationId: Uuid, folderId: Uuid?) {
         conversationDAO.updateFolderId(
             id = conversationId.toString(),
@@ -526,9 +608,7 @@ class ConversationRepository(
         return database.withTransaction {
             val nodes = mutableListOf<MessageNode>()
 
-            // 提前查出总行数，这样命中超大blob逐行重试时能精确控制范围，
-            // 不再依赖"空结果"来判断是否读到末尾——空结果既可能是被跳过的超大行，
-            // 也可能是真的没数据，两者无法区分，是之前会误判提前退出、丢消息的根因。
+            // 提前查出总行数，超大行需要按偏移逐条读取并分段取回内容。
             val totalCount = messageNodeDAO.getNodeCountOfConversation(conversationId)
             if (totalCount == 0) return@withTransaction nodes
 
@@ -540,37 +620,15 @@ class ConversationRepository(
                 } catch (e: SQLiteBlobTooBigException) {
                     Log.w(
                         TAG,
-                        "loadMessageNodes: blob too big in page, conversationId=$conversationId, " +
-                            "offset=$offset, retrying row by row to isolate the bad row",
+                        "loadMessageNodes: retrying page row by row, conversationId=$conversationId, offset=$offset",
                         e
                     )
-                    // 整页命中超大blob时，逐行重试，精确定位并只跳过那一行，
-                    // 避免同一页里其他正常的消息被连坐丢弃
-                    // （这是之前 UI 显示数 < 数据库实际数的根因）
-                    val recovered = mutableListOf<MessageNodeEntity>()
-                    val pageEnd = minOf(offset + pageSize, totalCount)
-                    for (rowOffset in offset until pageEnd) {
-                        try {
-                            val row = messageNodeDAO.getNodesOfConversationPaged(conversationId, 1, rowOffset)
-                            recovered.addAll(row)
-                        } catch (rowError: SQLiteBlobTooBigException) {
-                            Log.e(
-                                TAG,
-                                "loadMessageNodes: skipping single oversized row, " +
-                                    "conversationId=$conversationId, offset=$rowOffset",
-                                rowError
-                            )
-                        }
-                    }
-                    recovered
+                    loadMessageNodesIndividually(conversationId, offset, minOf(offset + pageSize, totalCount))
                 } catch (e: IllegalStateException) {
-                    Log.e(TAG, "loadMessageNodes failed, conversationId=$conversationId, offset=$offset", e)
-                    offset += pageSize
-                    continue
+                    Log.w(TAG, "loadMessageNodes: retrying page row by row, conversationId=$conversationId, offset=$offset", e)
+                    loadMessageNodesIndividually(conversationId, offset, minOf(offset + pageSize, totalCount))
                 }
 
-                // 注意：不能用 page.isEmpty() 来判断是否读完——逐行重试时如果整页全是超大行，
-                // recovered 会是空的，但后面可能还有正常数据。循环终止完全由 offset < totalCount 控制。
                 page.forEach { entity ->
                     val messages = JsonInstant.decodeFromString<List<UIMessage>>(entity.messages)
                     val nodeId = Uuid.parse(entity.id)
@@ -586,6 +644,36 @@ class ConversationRepository(
                 offset += pageSize
             }
             nodes
+        }
+    }
+
+    private suspend fun loadMessageNodesIndividually(
+        conversationId: String,
+        startOffset: Int,
+        endOffset: Int,
+    ): List<MessageNodeEntity> = (startOffset until endOffset).map { rowOffset ->
+        try {
+            messageNodeDAO.getNodesOfConversationPaged(conversationId, 1, rowOffset).single()
+        } catch (e: SQLiteBlobTooBigException) {
+            val metadata = messageNodeDAO.getNodeMetadataAtOffset(conversationId, rowOffset)
+                ?: throw IllegalStateException("Message node missing at offset $rowOffset", e)
+            val messages = buildString {
+                var start = 1
+                while (true) {
+                    val chunk = messageNodeDAO.getNodeMessagesChunk(metadata.id, start, 32_768)
+                        ?: throw IllegalStateException("Message node missing: ${metadata.id}", e)
+                    if (chunk.isEmpty()) break
+                    append(chunk)
+                    start += chunk.codePointCount(0, chunk.length)
+                }
+            }
+            MessageNodeEntity(
+                id = metadata.id,
+                conversationId = conversationId,
+                nodeIndex = metadata.nodeIndex,
+                messages = messages,
+                selectIndex = metadata.selectIndex,
+            )
         }
     }
 

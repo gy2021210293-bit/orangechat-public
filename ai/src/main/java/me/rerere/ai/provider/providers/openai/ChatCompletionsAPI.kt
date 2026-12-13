@@ -49,6 +49,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessageChoice
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.util.HttpException
 import me.rerere.ai.util.KeyRoulette
 import me.rerere.ai.util.configureReferHeaders
 import me.rerere.ai.util.encodeBase64
@@ -106,7 +107,7 @@ class ChatCompletionsAPI(
             val errorMsg = "generateText: HTTP ${response.code} error response body: $errorBody"
             Log.e(TAG, errorMsg)
             Logging.log(TAG, errorMsg)
-            throw Exception("Failed to get response: ${response.code} $errorBody")
+            throw HttpException("Failed to get response: ${response.code} $errorBody", response.code)
         }
 
         val bodyStr = response.body?.string() ?: ""
@@ -246,6 +247,7 @@ class ChatCompletionsAPI(
         // just for debugging response body
         // println(client.newCall(request).await().body?.string())
 
+        val toolIdsByIndex = mutableMapOf<Int, String>()
         val listener = object : EventSourceListener() {
             override fun onEvent(
                 eventSource: EventSource,
@@ -313,7 +315,7 @@ class ChatCompletionsAPI(
                 val id = chunkJson["id"]?.jsonPrimitive?.contentOrNull ?: ""
                 val model = chunkJson["model"]?.jsonPrimitive?.contentOrNull ?: ""
 
-                val choiceList = parseStreamChoices(chunkJson)
+                val choiceList = parseStreamChoices(chunkJson, toolIdsByIndex)
                 val usage = parseTokenUsage(chunkJson["usage"] as? JsonObject)
 
                 val messageChunk = MessageChunk(
@@ -377,7 +379,10 @@ class ChatCompletionsAPI(
      * OpenAI-compatible gateways sometimes emit null for choices, delta, or tool_calls.
      * A null-only event carries no usable content and must not terminate the whole stream.
      */
-    private fun parseStreamChoices(chunkJson: JsonObject): List<UIMessageChoice> {
+    private fun parseStreamChoices(
+        chunkJson: JsonObject,
+        toolIdsByIndex: MutableMap<Int, String>,
+    ): List<UIMessageChoice> {
         val choice = (chunkJson["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
             ?: return emptyList()
         val message = (choice["delta"] as? JsonObject) ?: (choice["message"] as? JsonObject)
@@ -386,7 +391,7 @@ class ChatCompletionsAPI(
         return listOf(
             UIMessageChoice(
                 index = 0,
-                delta = parseMessage(message),
+                delta = parseMessage(message, toolIdsByIndex),
                 message = null,
                 finishReason = finishReason,
             )
@@ -401,21 +406,26 @@ class ChatCompletionsAPI(
         stream: Boolean = false,
     ): JsonObject {
         val host = providerSetting.baseUrl.toHttpUrl().host
+        val isZaiGlm53 = host in setOf("open.bigmodel.cn", "api.z.ai") &&
+            params.model.modelId.lowercase() in setOf("glm-5.3", "glm-5.3-flash", "glm-5.3-flashx")
         return buildJsonObject {
             put("model", params.model.modelId)
-            put(
-                "messages",
-                buildMessages(
-                    messages = messages,
-                    includeHistoryReasoning = true,
-                    supportInputModalities = params.model.inputModalities,
-                )
+            val requestMessages = buildMessages(
+                messages = messages,
+                includeHistoryReasoning = true,
+                supportInputModalities = params.model.inputModalities,
             )
+            put("messages", if (isZaiGlm53) {
+                JsonArray(requestMessages.map { message ->
+                    if (message is JsonObject) JsonObject(message.filterKeys { it != "metadata" }) else message
+                })
+            } else requestMessages)
 
             // 智谱 GLM 等 thinking 模型在开启深度思考时不允许设置 temperature/top_p,
             // 否则触发 "Invalid request body" (InvalidParameter) 400。
             // moonshot/deepseek 的 thinking 字段结构与智谱一致, 一并处理。
-            val thinkingEnabled = params.model.abilities.contains(ModelAbility.REASONING) &&
+            val thinkingEnabled = isZaiGlm53 ||
+                params.model.abilities.contains(ModelAbility.REASONING) &&
                 params.reasoningLevel.isEnabled &&
                 host in setOf("open.bigmodel.cn", "api.moonshot.cn", "api.deepseek.com")
             if (isModelAllowTemperature(params.model) && !thinkingEnabled) {
@@ -443,9 +453,16 @@ class ChatCompletionsAPI(
                 }
             }
 
-            if (params.model.abilities.contains(ModelAbility.REASONING)) {
+            if (isZaiGlm53 || params.model.abilities.contains(ModelAbility.REASONING)) {
                 val level = params.reasoningLevel
-                if (params.model.modelId.contains("deepseek", ignoreCase = true)) {
+                if (isZaiGlm53) {
+                    put("thinking", buildJsonObject { put("type", "enabled") })
+                    put("reasoning_effort", when (level) {
+                        ReasoningLevel.OFF, ReasoningLevel.LOW -> "low"
+                        ReasoningLevel.MEDIUM, ReasoningLevel.HIGH -> "high"
+                        ReasoningLevel.AUTO, ReasoningLevel.XHIGH, ReasoningLevel.MAX -> "max"
+                    })
+                } else if (params.model.modelId.contains("deepseek", ignoreCase = true)) {
                     // DeepSeek enables thinking by default. Gateways often use their own host,
                     // so host matching alone would silently turn it back on for OFF.
                     put("thinking", buildJsonObject {
@@ -541,7 +558,7 @@ class ChatCompletionsAPI(
                         if ("deepseek-v4" in params.model.modelId.lowercase()) {
                             if (level != ReasoningLevel.AUTO) {
                                 val effort = when (level) {
-                                    ReasoningLevel.XHIGH -> "max"
+                                    ReasoningLevel.XHIGH, ReasoningLevel.MAX -> "max"
                                     ReasoningLevel.OFF -> "none"
                                     else -> "high"
                                 }
@@ -656,7 +673,17 @@ class ChatCompletionsAPI(
                 !previous.isPluginContextSnapshot() &&
                 !message.isPluginContextSnapshot() &&
                 !previous.isStableSelfSnapshot() &&
-                !message.isStableSelfSnapshot()
+                !message.isStableSelfSnapshot() &&
+                !previous.isUserProfileSnapshot() &&
+                !message.isUserProfileSnapshot() &&
+                !previous.isAutonomousWakeContext() &&
+                !message.isAutonomousWakeContext() &&
+                !previous.isSharedListeningContext() &&
+                !message.isSharedListeningContext() &&
+                !previous.isCompanionSentinelSnapshot() &&
+                !message.isCompanionSentinelSnapshot() &&
+                !previous.isConversationDateBoundary() &&
+                !message.isConversationDateBoundary()
             ) {
                 accumulated.dropLast(1) + previous.copy(
                     parts = previous.parts + message.parts,
@@ -681,6 +708,26 @@ class ChatCompletionsAPI(
     private fun UIMessage.isStableSelfSnapshot(): Boolean =
         metadata?.get("stable_self_context")?.jsonPrimitive?.booleanOrNull == true ||
         metadata?.get("stable_self_context")?.jsonPrimitive?.contentOrNull == "true"
+
+    private fun UIMessage.isUserProfileSnapshot(): Boolean =
+        metadata?.get("user_profile_context")?.jsonPrimitive?.booleanOrNull == true ||
+        metadata?.get("user_profile_context")?.jsonPrimitive?.contentOrNull == "true"
+
+    private fun UIMessage.isAutonomousWakeContext(): Boolean =
+        metadata?.get("autonomous_wake_context")?.jsonPrimitive?.booleanOrNull == true ||
+        metadata?.get("autonomous_wake_context")?.jsonPrimitive?.contentOrNull == "true"
+
+    private fun UIMessage.isSharedListeningContext(): Boolean =
+        metadata?.get("shared_listening_context")?.jsonPrimitive?.booleanOrNull == true ||
+        metadata?.get("shared_listening_context")?.jsonPrimitive?.contentOrNull == "true"
+
+    private fun UIMessage.isCompanionSentinelSnapshot(): Boolean =
+        metadata?.get("companion_sentinel_context")?.jsonPrimitive?.booleanOrNull == true ||
+        metadata?.get("companion_sentinel_context")?.jsonPrimitive?.contentOrNull == "true"
+
+    private fun UIMessage.isConversationDateBoundary(): Boolean =
+        metadata?.get("conversation_date_boundary")?.jsonPrimitive?.booleanOrNull == true ||
+        metadata?.get("conversation_date_boundary")?.jsonPrimitive?.contentOrNull == "true"
 
     private fun JsonArrayBuilder.addAssistantMessages(
         message: UIMessage,
@@ -725,8 +772,54 @@ class ChatCompletionsAPI(
                             put("role", "tool")
                             put("name", tool.toolName)
                             put("tool_call_id", tool.toolCallId)
-                            put("content", tool.toToolResultContent(supportInputModalities))
+                            put(
+                                "content",
+                                if (tool.toolName == "take_screenshot" || tool.toolName == "xiaohongshu_browse") {
+                                    JsonPrimitive(buildList {
+                                        addAll(tool.output.filterIsInstance<UIMessagePart.Text>().map { it.text })
+                                        if (!supportsImage && tool.output.any { it is UIMessagePart.Image }) {
+                                            add("[Image output omitted: current model does not support image input]")
+                                        }
+                                    }.joinToString("\n"))
+                                } else {
+                                    tool.toToolResultContent(supportInputModalities)
+                                }
+                            )
                         })
+                    }
+                    if (supportsImage) {
+                        val toolImages = group.tools.filter {
+                            it.toolName == "take_screenshot" || it.toolName == "xiaohongshu_browse"
+                        }
+                            .flatMap { tool ->
+                                tool.output.filterIsInstance<UIMessagePart.Image>().map {
+                                    Triple(tool.toolName, tool.toolCallId, it)
+                                }
+                            }
+                        if (toolImages.isNotEmpty()) {
+                            add(buildJsonObject {
+                                put("role", "user")
+                                putJsonArray("content") {
+                                    toolImages.forEach { (toolName, callId, image) ->
+                                        add(buildJsonObject {
+                                            put("type", "text")
+                                            put("text", "Tool-generated $toolName image (call_id=$callId). " +
+                                                "This is not a user message.")
+                                        })
+                                        add(buildJsonObject {
+                                            image.encodeBase64().onSuccess { encoded ->
+                                                put("type", "image_url")
+                                                put("image_url", buildJsonObject { put("url", encoded.base64) })
+                                            }.onFailure {
+                                                Log.w(TAG, "encode tool image failed: ${image.url}", it)
+                                                put("type", "text")
+                                                put("text", "[Tool image encoding failed]")
+                                            }
+                                        })
+                                    }
+                                }
+                            })
+                        }
                     }
                 }
             }
@@ -920,19 +1013,28 @@ class ChatCompletionsAPI(
         }
     }
 
-    private fun parseMessage(jsonObject: JsonObject): UIMessage {
+    private fun parseMessage(
+        jsonObject: JsonObject,
+        toolIdsByIndex: MutableMap<Int, String>? = null,
+    ): UIMessage {
         val role = MessageRole.valueOf(
             jsonObject["role"]?.jsonPrimitive?.contentOrNull?.uppercase() ?: "ASSISTANT"
         )
 
-        // 也许支持其他模态的输出content?
-        val content = jsonObject["content"]?.jsonPrimitiveOrNull?.contentOrNull ?: ""
+        val contentValue = jsonObject["content"]
+        val content = contentValue?.jsonPrimitiveOrNull?.contentOrNull
+            ?: contentValue?.jsonArrayOrNull?.mapNotNull { part ->
+                val block = part.jsonObjectOrNull ?: return@mapNotNull null
+                val type = block["type"]?.jsonPrimitiveOrNull?.contentOrNull
+                if (type == "text" || type == "output_text") block["text"]?.jsonPrimitiveOrNull?.contentOrNull
+                else null
+            }?.joinToString("").orEmpty()
         val reasoning = jsonObject["reasoning_content"]?.jsonPrimitiveOrNull?.contentOrNull
             ?: jsonObject["reasoning"]?.jsonPrimitiveOrNull?.contentOrNull
             ?: jsonObject["content"]?.takeIf { it is JsonArray }?.let { arr ->
                 // Mistral接口
                 // {"id":"","object":"chat.completion.chunk","created":1772351733,"model":"magistral-medium-2509","choices":[{"index":0,"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"好的"}]}]},"finish_reason":null}]}
-                arr.jsonArrayOrNull?.getOrNull(0)?.jsonObject?.get("thinking")?.jsonArrayOrNull?.getOrNull(0)?.jsonObjectOrNull?.get(
+                arr.jsonArrayOrNull?.getOrNull(0)?.jsonObjectOrNull?.get("thinking")?.jsonArrayOrNull?.getOrNull(0)?.jsonObjectOrNull?.get(
                     "text"
                 )?.jsonPrimitiveOrNull?.contentOrNull
             }
@@ -951,17 +1053,25 @@ class ChatCompletionsAPI(
                         )
                     )
                 }
-                toolCalls.forEach { toolCalls ->
-                    val type = toolCalls.jsonObject["type"]?.jsonPrimitive?.contentOrNull
+                toolCalls.forEach { element ->
+                    val toolCall = element.jsonObjectOrNull ?: return@forEach
+                    val type = toolCall["type"]?.jsonPrimitive?.contentOrNull
                     if (!type.isNullOrEmpty() && type != "function") error("tool call type not supported: $type")
-                    val toolCallId = toolCalls.jsonObject["id"]?.jsonPrimitive?.contentOrNull
+                    val id = toolCall["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val index = toolCall["index"]?.jsonPrimitiveOrNull?.intOrNull
+                    val toolCallId = if (toolIdsByIndex != null && index != null) {
+                        if (id.isNotBlank()) toolIdsByIndex[index] = id
+                        id.ifBlank { toolIdsByIndex[index].orEmpty() }
+                    } else {
+                        id
+                    }
                     val toolName =
-                        toolCalls.jsonObject["function"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+                        toolCall["function"]?.jsonObjectOrNull?.get("name")?.jsonPrimitive?.contentOrNull
                     val arguments =
-                        toolCalls.jsonObject["function"]?.jsonObject?.get("arguments")?.jsonPrimitive?.contentOrNull
+                        toolCall["function"]?.jsonObjectOrNull?.get("arguments")?.jsonPrimitive?.contentOrNull
                     add(
                         UIMessagePart.Tool(
-                            toolCallId = toolCallId ?: "",
+                            toolCallId = toolCallId,
                             toolName = toolName ?: "",
                             input = arguments ?: "",
                             output = emptyList()

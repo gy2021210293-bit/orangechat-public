@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -46,6 +46,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
+import me.rerere.ai.provider.ModelAbility
 import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.FormItem
@@ -172,40 +173,24 @@ internal fun AssistantBasicContent(
                     Text("双击互动")
                 },
                 description = {
-                    Text("双击这个助手的头像时使用，例如：你捏一捏「助手名」的脸")
+                    Text("双击这个助手的头像时使用（展示为：你+动作）")
                 },
                 modifier = Modifier.padding(8.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = assistant.patAction,
-                        onValueChange = {
-                            onUpdate(
-                                assistant.copy(
-                                    patAction = it
-                                )
+                OutlinedTextField(
+                    value = assistant.patAction,
+                    onValueChange = {
+                        onUpdate(
+                            assistant.copy(
+                                patAction = it
                             )
-                        },
-                        label = { Text("动作") },
-                        placeholder = { Text("例如：捏一捏") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = assistant.patSuffix,
-                        onValueChange = {
-                            onUpdate(
-                                assistant.copy(
-                                    patSuffix = it
-                                )
-                            )
-                        },
-                        label = { Text("内容") },
-                        placeholder = { Text("例如：的脸") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                        )
+                    },
+                    label = { Text("动作") },
+                    placeholder = { Text("例如：拍了拍") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             HorizontalDivider()
@@ -253,7 +238,52 @@ internal fun AssistantBasicContent(
             }
  
             HorizontalDivider()
- 
+
+            FormItem(
+                modifier = Modifier.padding(8.dp),
+                label = { Text("工作区子 Agent 模型") },
+                description = { Text("需要支持工具调用。未配置时由主模型直接使用全部工作区读写与 Shell 工具。") },
+            ) {
+                ModelSelector(
+                    modelId = assistant.workspaceAgentModelId,
+                    providers = remember(providers) {
+                        providers.map { provider ->
+                            provider.copyProvider(models = provider.models.filter { ModelAbility.TOOL in it.abilities })
+                        }
+                    },
+                    type = ModelType.CHAT,
+                    allowClear = true,
+                    onSelect = { selected ->
+                        onUpdate(assistant.copy(workspaceAgentModelId = selected.id.takeIf { selected.modelId.isNotBlank() }))
+                    },
+                )
+            }
+
+            HorizontalDivider()
+
+            FormItem(
+                modifier = Modifier.padding(8.dp),
+                label = { Text("剧情模式") },
+                description = { Text("在当前聊天专注写作，保留聊天正文、人设、提示注入和已启用的 Skills") },
+                tail = {
+                    Switch(
+                        checked = assistant.storyModeEnabled,
+                        onCheckedChange = { onUpdate(assistant.copy(storyModeEnabled = it)) },
+                    )
+                },
+            )
+
+            FormItem(
+                modifier = Modifier.padding(8.dp),
+                label = { Text("桌面观察") },
+                description = { Text("允许此助手接收 Stack-chan 桌面观察") },
+                tail = {
+                    Switch(
+                        checked = assistant.stackChanCompanionEnabled,
+                        onCheckedChange = { vm.setCompanionEnabled(assistant.id, it) },
+                    )
+                },
+            )
             FormItem(
                 modifier = Modifier.padding(8.dp),
                 label = {
@@ -321,6 +351,8 @@ internal fun AssistantBasicContent(
                     )
                 }
             )
+
+            HorizontalDivider()
         }
  
         Card(

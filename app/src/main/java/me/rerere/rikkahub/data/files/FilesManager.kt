@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -194,6 +194,12 @@ class FilesManager(
                 file.writeBytes(bytes)
                 trackManagedFile(FileFolders.UPLOAD, file, name, mimeType)
                 file.toUri()
+            }.onFailure { e ->
+                Log.e(TAG, "createChatImageFilesByByteArrays: Failed to save file", e)
+                Logging.log(
+                    TAG,
+                    "createChatImageFilesByByteArrays: Failed to save file ${e.message} | ${e.stackTraceToString()}"
+                )
             }.getOrNull()
         }
     }
@@ -310,7 +316,11 @@ class FilesManager(
     }
 
     @OptIn(ExperimentalEncodingApi::class)
-    suspend fun saveMessageImage(activityContext: Context, image: String) = withContext(Dispatchers.IO) {
+    suspend fun saveMessageImage(
+        activityContext: Context,
+        image: String,
+        preserveFileType: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
         val activity = requireNotNull(activityContext.getActivity()) { "Activity not found" }
         when {
             image.startsWith("data:image") -> {
@@ -325,7 +335,15 @@ class FilesManager(
             }
 
             image.startsWith("/") -> {
-                activityContext.exportImageFile(activity, File(image))
+                val file = File(image)
+                if (preserveFileType) {
+                    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension)
+                        ?: error("无法识别图片格式")
+                    val fileName = "OrangeChat_${file.nameWithoutExtension}_${System.currentTimeMillis()}.${file.extension}"
+                    check(activityContext.exportImageFile(activity, file, fileName, mime)) { "保存表情包失败，请检查相册权限" }
+                } else {
+                    activityContext.exportImageFile(activity, file)
+                }
             }
 
             image.startsWith("http") -> {

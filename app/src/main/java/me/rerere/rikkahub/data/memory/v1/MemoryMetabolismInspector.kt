@@ -14,6 +14,20 @@ import kotlin.uuid.Uuid
 
 private const val TAG = "MemoryMetabolismInspector"
 
+internal val MemoryMaintenanceTaskEntity.isEmptyTimelineSuggestion: Boolean
+    get() = taskType == MemoryMetabolismInspector.TASK_TIMELINE_RESTRUCTURE &&
+        targetType == MemoryMetabolismInspector.TARGET_TIMELINE && reason.endsWith(", member_count=0")
+
+internal val MemoryMaintenanceTaskEntity.isOversizedTimelineSuggestion: Boolean
+    get() = taskType == MemoryMetabolismInspector.TASK_TIMELINE_RESTRUCTURE &&
+        targetType == MemoryMetabolismInspector.TARGET_TIMELINE &&
+        (reason.substringAfterLast(", member_count=", "").toIntOrNull() ?: 0) >
+        MemoryMetabolismInspector.TIMELINE_MAX_MEMBERS
+
+internal val MemoryMaintenanceTaskEntity.isOrphanExperienceSuggestion: Boolean
+    get() = taskType == MemoryMetabolismInspector.TASK_EXPERIENCE_ANOMALY &&
+        targetType == MemoryMetabolismInspector.TARGET_EXPERIENCE && reason == "card status is null or ARCHIVED"
+
 private inline fun safeLogI(tag: String, message: String) {
     runCatching { Log.i(tag, message) }
 }
@@ -298,8 +312,8 @@ open class MemoryMetabolismInspector(
                     taskType = TASK_TIMELINE_RESTRUCTURE,
                     targetType = TARGET_TIMELINE,
                     targetId = timeline.id,
-                    title = "空时间线建议清理: ${timeline.title}",
-                    suggestion = "时间线已建立超过7天但未关联任何事实卡片，建议添加记忆或归档",
+                    title = "时间线尚未添加记忆",
+                    suggestion = "可添加已有记忆。若这段内容适合单独保存，可将标题和摘要另存为记忆卡。",
                     reason = "timeline_id=${timeline.id}, member_count=0",
                     severity = SEVERITY_INFO,
                     now = now,
@@ -326,8 +340,8 @@ open class MemoryMetabolismInspector(
                     taskType = TASK_EXPERIENCE_PROPOSAL_STALE,
                     targetType = TARGET_PROPOSAL,
                     targetId = prop.id.toString(),
-                    title = "长期积压的主体经验提议: cardId=${prop.memoryCardId}",
-                    suggestion = "该经验提议已搁置 $daysPending 天未被处理，建议人工审批或采纳演进",
+                    title = "长期未审核的主体经验提议",
+                    suggestion = "已等待审核 $daysPending 天",
                     reason = "e_proposal_id=${prop.id}, 积压天数=$daysPending",
                     severity = SEVERITY_INFO,
                     now = now,
@@ -349,8 +363,8 @@ open class MemoryMetabolismInspector(
                     taskType = TASK_EXPERIENCE_ANOMALY,
                     targetType = TARGET_EXPERIENCE,
                     targetId = cardId,
-                    title = "孤儿经验坐标: cardId=$cardId",
-                    suggestion = "关联的事实卡片已不存在或已归档，但仍保留活跃经验坐标，建议清理或归档",
+                    title = "孤儿经验坐标",
+                    suggestion = "关联记忆已归档或移除。归档经验后，内容会留存并停止参与召回。",
                     reason = "card status is null or ARCHIVED",
                     severity = SEVERITY_WARNING,
                     now = now,
@@ -399,7 +413,7 @@ open class MemoryMetabolismInspector(
         if (latestTask != null) {
             when (latestTask.status) {
                 "PENDING" -> return
-                "IGNORED" -> {
+                "IGNORED", "DISMISSED" -> {
                     val resolvedTime = latestTask.resolvedAt ?: latestTask.createdAt
                     if (now - resolvedTime < SUPPRESSION_DURATION_MS) {
                         return

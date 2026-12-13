@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.components.message
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -23,11 +24,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,10 +66,12 @@ import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.ui.components.ui.RikkaConfirmDialog
 import me.rerere.rikkahub.ui.context.LocalDisplaySettings
 import me.rerere.rikkahub.ui.context.LocalTTSState
+import me.rerere.rikkahub.ui.theme.chatUiTokens
 import me.rerere.rikkahub.utils.copyMessageToClipboard
 import me.rerere.rikkahub.utils.extractQuotedContentAsText
 import me.rerere.rikkahub.utils.toLocalString
 import java.util.Locale
+import me.rerere.rikkahub.ui.theme.ChatFrostedBottomSheet
 
 @Composable
 fun ColumnScope.ChatMessageActionButtons(
@@ -92,109 +95,117 @@ fun ColumnScope.ChatMessageActionButtons(
         }
     }
 
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = HugeIcons.Copy01,
-            contentDescription = stringResource(R.string.copy),
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable { context.copyMessageToClipboard(message) }
-                .padding(8.dp)
-                .size(16.dp)
-        )
+    val subtleActionColor = MaterialTheme.chatUiTokens.subtleAction
 
-        Icon(
-            imageVector = HugeIcons.Refresh03,
-            contentDescription = stringResource(R.string.regenerate),
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable {
-                    if (message.role == MessageRole.USER) {
-                        showRegenerateConfirm = true
-                    } else {
-                        onRegenerate()
-                    }
-                }
-                .padding(8.dp)
-                .size(16.dp)
-        )
-
-        if (message.role == MessageRole.ASSISTANT) {
-            val tts = LocalTTSState.current
-            val displaySettings = LocalDisplaySettings.current
-            val isSpeaking by tts.isSpeaking.collectAsState()
-            val isAvailable by tts.isAvailable.collectAsState()
+    CompositionLocalProvider(LocalContentColor provides subtleActionColor) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             Icon(
-                imageVector = if (isSpeaking) HugeIcons.StopCircle else HugeIcons.VolumeHigh,
-                contentDescription = stringResource(R.string.tts),
+                imageVector = HugeIcons.Copy01,
+                contentDescription = stringResource(R.string.copy),
+                tint = subtleActionColor,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .clickable(
-                        enabled = isAvailable,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = LocalIndication.current,
-                        onClick = {
-                            if (!isSpeaking) {
-                                val text = message.toText()
-                                val textToSpeak = if (displaySettings.ttsOnlyReadQuoted) {
-                                    text.extractQuotedContentAsText() ?: text
-                                } else {
-                                    text
-                                }
-                                tts.speak(textToSpeak)
-                            } else {
-                                tts.stop()
-                            }
-                        }
-                    )
-                    .padding(8.dp)
-                    .size(16.dp),
-                tint = if (isAvailable) LocalContentColor.current else LocalContentColor.current.copy(alpha = 0.38f)
+                    .clickable { context.copyMessageToClipboard(message) }
+                    .padding(6.dp)
+                    .size(15.dp)
             )
 
-            // Translation button
-            if (onTranslate != null) {
+            Icon(
+                imageVector = HugeIcons.Refresh03,
+                contentDescription = stringResource(R.string.regenerate),
+                tint = subtleActionColor,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable {
+                        if (message.role == MessageRole.USER) {
+                            showRegenerateConfirm = true
+                        } else {
+                            onRegenerate()
+                        }
+                    }
+                    .padding(6.dp)
+                    .size(15.dp)
+            )
+
+            if (message.role == MessageRole.ASSISTANT) {
+                val tts = LocalTTSState.current
+                val displaySettings = LocalDisplaySettings.current
+                val isSpeaking by tts.isSpeaking.collectAsState()
+                val isAvailable by tts.isAvailable.collectAsState()
                 Icon(
-                    imageVector = HugeIcons.Translate,
-                    contentDescription = stringResource(R.string.translate),
+                    imageVector = if (isSpeaking) HugeIcons.StopCircle else HugeIcons.VolumeHigh,
+                    contentDescription = stringResource(R.string.tts),
                     modifier = Modifier
                         .clip(CircleShape)
                         .clickable(
+                            enabled = isAvailable,
                             interactionSource = remember { MutableInteractionSource() },
                             indication = LocalIndication.current,
                             onClick = {
-                                showTranslateDialog = true
+                                if (!isSpeaking) {
+                                    val text = message.toText()
+                                    val textToSpeak = if (displaySettings.ttsOnlyReadQuoted) {
+                                        text.extractQuotedContentAsText() ?: text
+                                    } else {
+                                        text
+                                    }
+                                    tts.speak(textToSpeak)
+                                } else {
+                                    tts.stop()
+                                }
                             }
                         )
-                        .padding(8.dp)
-                        .size(16.dp)
+                        .padding(6.dp)
+                        .size(15.dp),
+                    tint = if (isAvailable) subtleActionColor else subtleActionColor.copy(alpha = 0.38f)
                 )
+
+                // Translation button
+                if (onTranslate != null) {
+                    Icon(
+                        imageVector = HugeIcons.Translate,
+                        contentDescription = stringResource(R.string.translate),
+                        tint = subtleActionColor,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = LocalIndication.current,
+                                onClick = {
+                                    showTranslateDialog = true
+                                }
+                            )
+                            .padding(6.dp)
+                            .size(15.dp)
+                    )
+                }
             }
+
+            Icon(
+                imageVector = HugeIcons.MoreVertical,
+                contentDescription = stringResource(R.string.more_options),
+                tint = subtleActionColor,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = LocalIndication.current,
+                        onClick = {
+                            onOpenActionSheet()
+                        }
+                    )
+                    .padding(6.dp)
+                    .size(15.dp)
+            )
+
+            ChatMessageBranchSelector(
+                node = node,
+                onUpdate = onUpdate,
+            )
         }
-
-        Icon(
-            imageVector = HugeIcons.MoreVertical,
-            contentDescription = stringResource(R.string.more_options),
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = LocalIndication.current,
-                    onClick = {
-                        onOpenActionSheet()
-                    }
-                )
-                .padding(8.dp)
-                .size(16.dp)
-        )
-
-        ChatMessageBranchSelector(
-            node = node,
-            onUpdate = onUpdate,
-        )
     }
 
     // Translation dialog
@@ -216,6 +227,7 @@ fun ColumnScope.ChatMessageActionButtons(
 
     // Regenerate confirmation dialog
     RikkaConfirmDialog(
+        frosted = true,
         show = showRegenerateConfirm,
         title = stringResource(R.string.regenerate),
         confirmText = stringResource(R.string.confirm),
@@ -243,7 +255,14 @@ fun ChatMessageActionsSheet(
     onWebViewPreview: () -> Unit,
     onDismissRequest: () -> Unit
 ) {
-    ModalBottomSheet(
+    val tokens = MaterialTheme.chatUiTokens
+    val actionCardColors = CardDefaults.cardColors(
+        containerColor = tokens.cardSurface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    )
+    val actionCardBorder = BorderStroke(1.dp, tokens.glassBorderBrush)
+
+    ChatFrostedBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
@@ -260,7 +279,9 @@ fun ChatMessageActionsSheet(
                     onDismissRequest()
                     onSelectAndCopy()
                 },
-                shape = MaterialTheme.shapes.medium
+                shape = MaterialTheme.shapes.medium,
+                colors = actionCardColors,
+                border = actionCardBorder,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -291,7 +312,9 @@ fun ChatMessageActionsSheet(
                         onDismissRequest()
                         onWebViewPreview()
                     },
-                    shape = MaterialTheme.shapes.medium
+                    shape = MaterialTheme.shapes.medium,
+                    colors = actionCardColors,
+                    border = actionCardBorder,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -319,7 +342,9 @@ fun ChatMessageActionsSheet(
                     onDismissRequest()
                     onEdit()
                 },
-                shape = MaterialTheme.shapes.medium
+                shape = MaterialTheme.shapes.medium,
+                colors = actionCardColors,
+                border = actionCardBorder,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -347,6 +372,8 @@ fun ChatMessageActionsSheet(
                     onShare()
                 },
                 shape = MaterialTheme.shapes.medium,
+                colors = actionCardColors,
+                border = actionCardBorder,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -374,6 +401,8 @@ fun ChatMessageActionsSheet(
                     onFork()
                 },
                 shape = MaterialTheme.shapes.medium,
+                colors = actionCardColors,
+                border = actionCardBorder,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -401,6 +430,8 @@ fun ChatMessageActionsSheet(
                         onToggleFavorite()
                     },
                     shape = MaterialTheme.shapes.medium,
+                    colors = actionCardColors,
+                    border = actionCardBorder,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -433,8 +464,10 @@ fun ChatMessageActionsSheet(
                 },
                 shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer
-                )
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+                border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

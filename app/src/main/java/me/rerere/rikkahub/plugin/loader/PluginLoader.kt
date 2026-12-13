@@ -28,6 +28,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import me.rerere.tts.model.TTSRequest
+import me.rerere.tts.model.AudioFormat
+import me.rerere.tts.provider.TTSManager
+import me.rerere.rikkahub.data.datastore.getSelectedTTSProvider
+import me.rerere.rikkahub.data.music.NeteaseMusicClient
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
@@ -36,9 +43,13 @@ import me.rerere.rikkahub.data.service.MemoryBankService
 import me.rerere.rikkahub.data.service.AssistantWakeCoordinator
 import me.rerere.rikkahub.data.service.AssistantWakeRequest
 import me.rerere.rikkahub.plugin.data.PluginDataStore
+import me.rerere.rikkahub.plugin.repository.PluginRepository
 import me.rerere.rikkahub.plugin.model.PluginInfo
 import okhttp3.OkHttpClient
 import java.util.concurrent.Executors
+import java.io.ByteArrayOutputStream
+import android.util.Base64
+import org.json.JSONObject
 import kotlin.uuid.Uuid
 
 
@@ -63,7 +74,9 @@ class PluginLoader(
     private val context: Context,
     private val okHttpClient: OkHttpClient,
     private val memoryBankService: MemoryBankService? = null,
-    private val settingsStore: SettingsStore? = null
+    private val settingsStore: SettingsStore? = null,
+    private val ttsManager: TTSManager? = null,
+    private val pluginRepository: PluginRepository? = null
 ) {
     companion object {
         private const val TAG = "PluginLoader"
@@ -74,6 +87,8 @@ class PluginLoader(
         private const val MAX_HOST_PROMPT_LENGTH = 8_000
         private const val MAX_NOTIFICATION_TITLE_LENGTH = 120
         private const val MAX_NOTIFICATION_TEXT_LENGTH = 2_000
+        private const val RADIO_PLUGIN_ID = "com.orangechat.plugin.sleep-audio"
+        private const val RADIO_TTS_CHUNK_SIZE = 350
 
         const val PERMISSION_PROMPT_INJECT = "prompt_inject"
         const val PERMISSION_AI_CHAT = "ai_chat"
@@ -223,6 +238,9 @@ class PluginLoader(
     fun getEnabledPlugins(): List<LoadedPlugin> = loadedPlugins.values.filter { it.info.isEnabled }
 
     suspend fun callTool(pluginId: String, toolName: String, params: JsonElement): Result<JsonElement> {
+        if (pluginId == RADIO_PLUGIN_ID && toolName == "generate_radio_audio" && getLoadedPlugin(pluginId) != null) {
+            return runCatching { generateRadioAudio(params) }
+        }
         return withContext(pluginDispatcher) {
             try {
                 val plugin = loadedPlugins[pluginId]
@@ -239,6 +257,147 @@ class PluginLoader(
             }
         }
     }
+
+    private suspend fun generateRadioAudio(params: JsonElement): JsonElement {
+        val settings = settingsStore?.settingsFlow?.first()
+            ?: error("橘瓣 TTS 设置不可用")
+        val provider = settings.getSelectedTTSProvider() ?: error("请先在橘瓣设置中配置 TTS")
+        val synthesizer = ttsManager ?: error("橘瓣 TTS 服务不可用")
+        val input = JSONObject(params.toString())
+        val script = input.optString("script").trim()
+        require(script.isNotEmpty()) { "节目稿不能为空" }
+        val requestedProgram = input.optString("program", "truth").lowercase()
+        val program = when {
+            requestedProgram.contains("sleep") || requestedProgram.contains("晚安") -> "sleep"
+            requestedProgram.contains("check") || requestedProgram.contains("自检") || requestedProgram.contains("上电") -> "check"
+            else -> "truth"
+        }
+        val title = input.optString("title").ifBlank {
+            when (program) { "sleep" -> "晚安节目"; "check" -> "上电自检"; else -> "较真漫谈" }
+        }
+        val backgroundType = input.optString("background_type", "none").lowercase()
+        require(backgroundType in setOf("none", "netease", "melody")) { "背景音乐类型必须是 none、netease 或 melody" }
+        val recommendedSong = if (backgroundType == "netease") {
+            val songId = input.optString("song_id").toLongOrNull()
+                ?: error("AI 推荐网易云歌曲时必须提供有效歌曲 ID")
+            val client = NeteaseMusicClient(context.applicationContext)
+            client.getSong(songId).also { client.getPlayableUrl(songId) }
+        } else null
+        val melodyId = if (backgroundType == "melody") {
+            val melodyTitle = input.optString("melody_title").ifBlank { "${title}伴奏" }
+            val abc = input.optString("melody_abc").trim()
+            require(abc.contains("X:") && abc.contains("K:")) { "AI 推荐乐坊作曲时必须提供完整 ABC 乐谱" }
+            val melodyParams = JSONObject()
+                .put("title", melodyTitle)
+                .put("abc_code", abc)
+                .put("instrument", input.optString("melody_instrument", "guzheng"))
+                .put("description", "为电台《$title》创作的背景音乐")
+            val melodyResult = callTool(
+                "com.orangechat.plugin.pocket-melody",
+                "generate_melody",
+                kotlinx.serialization.json.Json.parseToJsonElement(melodyParams.toString())
+            ).getOrThrow()
+            JSONObject(melodyResult.toString()).optJSONObject("data")?.optString("id").orEmpty()
+                .also { require(it.isNotBlank()) { "乐坊曲目保存失败" } }
+        } else ""
+        val defaultVoicePrompts = mapOf(
+            "sleep" to "23-26岁年轻男生，音色干净清爽，略带低沉的颗粒感，清亮扎实，不单薄。哄睡时语气更温柔，语速稍慢，多一点轻柔气音与舒展停顿，像在夜里安静陪伴，让人慢慢放松下来。",
+            "truth" to "23-26岁年轻男生，音色干净清爽，略带低沉的颗粒感，清亮扎实，不单薄。说话像跟熟人面对面闲聊，放松随性，边想边说，有即兴交谈的跳跃感。语速自然偏快，吐字干脆利落，气息连贯地往前走，快而不赶。整体语调平缓，起伏很小，接近平铺直叙，说到有意思的地方自然轻快一下，尾音干脆收住，带着让人舒服踏实的日常陪伴感，和一点若有若无的笑意。",
+            "check" to "23-26岁年轻男生，音色干净清爽，略带低沉的颗粒感，清亮扎实，不单薄。说话像跟熟人面对面闲聊，放松随性，边想边说，有即兴交谈的跳跃感。语速自然偏快，吐字干脆利落，气息连贯地往前走，快而不赶。整体语调平缓，起伏很小，接近平铺直叙，说到有意思的地方自然轻快一下，尾音干脆收住，带着让人舒服踏实的日常陪伴感，和一点若有若无的笑意。"
+        )
+        val radioConfig = pluginRepository?.getPluginConfig(RADIO_PLUGIN_ID).orEmpty()
+        val voicePrompts = defaultVoicePrompts.mapValues { (name, default) ->
+            radioConfig["${name}_prompt"]?.let { (it as? JsonPrimitive)?.contentOrNull }?.takeIf { it.isNotBlank() } ?: default
+        }
+        val segments = splitRadioScript(script)
+        val groupId = "${System.currentTimeMillis()}-${java.util.UUID.randomUUID().toString().take(6)}"
+        val store = PluginDataStore(context, RADIO_PLUGIN_ID)
+        val savedSegments = mutableListOf<JSONObject>()
+        var format = if (provider is me.rerere.tts.provider.TTSProviderSetting.MiMo) AudioFormat.WAV else AudioFormat.MP3
+        segments.forEachIndexed { index, text ->
+            val output = ByteArrayOutputStream()
+            var sampleRate = 24_000
+            var segmentFormat = format
+            synthesizer.generateSpeech(
+                provider,
+                TTSRequest(text, (provider as? me.rerere.tts.provider.TTSProviderSetting.MiMo)?.let { voicePrompts[program] })
+            ).collect {
+                segmentFormat = it.format
+                it.sampleRate?.let { rate -> sampleRate = rate }
+                output.write(it.data)
+            }
+            val rawAudio = output.toByteArray()
+            val audio = if (segmentFormat == AudioFormat.PCM) pcmToWav(rawAudio, sampleRate) else rawAudio
+            format = if (segmentFormat == AudioFormat.PCM) AudioFormat.WAV else segmentFormat
+            require(audio.isNotEmpty()) { "第 ${index + 1} 段 TTS 没有返回音频" }
+            val keys = mutableListOf<String>()
+            val encoded = Base64.encodeToString(audio, Base64.NO_WRAP)
+            encoded.chunked(240_000).forEachIndexed { part, value ->
+                val key = "radio_pending_audio_${groupId}_seg${index}_part$part"
+                store.setData(key, value)
+                keys += key
+            }
+            savedSegments += JSONObject().put("index", index).put("keys", org.json.JSONArray(keys))
+        }
+        val metadata = JSONObject()
+            .put("group_id", groupId).put("title", title).put("program", program)
+            .put("script", script).put("created_at", java.time.Instant.now().toString())
+            .put("format", format.name.lowercase()).put("segments", org.json.JSONArray(savedSegments))
+            .put("background_type", backgroundType)
+            .put("song_id", recommendedSong?.id?.toString().orEmpty())
+            .put("song_name", recommendedSong?.name.orEmpty())
+            .put("artist", recommendedSong?.artists.orEmpty())
+            .put("melody_title", input.optString("melody_title"))
+            .put("melody_instrument", input.optString("melody_instrument"))
+            .put("melody_abc", input.optString("melody_abc"))
+            .put("melody_id", melodyId)
+            .put("failed_segments", 0)
+        store.setData("radio_pending_meta_$groupId", metadata.toString())
+        return kotlinx.serialization.json.Json.parseToJsonElement(
+            JSONObject().put("success", true).put("data", JSONObject()
+                .put("group_id", groupId).put("title", title).put("program", program)
+                .put("segment_count", segments.size).put("failed_segments", 0)).toString()
+        )
+    }
+
+    private fun splitRadioScript(script: String): List<String> {
+        val parts = mutableListOf<String>()
+        var remaining = script.trim()
+        while (remaining.length > RADIO_TTS_CHUNK_SIZE) {
+            val limit = remaining.lastIndexOfAny(charArrayOf('。', '！', '？', '；', '\n', '，', '、'), RADIO_TTS_CHUNK_SIZE)
+                .takeIf { it >= RADIO_TTS_CHUNK_SIZE / 2 } ?: RADIO_TTS_CHUNK_SIZE
+            parts += remaining.substring(0, limit + 1).trim()
+            remaining = remaining.substring(limit + 1).trim()
+        }
+        if (remaining.isNotEmpty()) parts += remaining
+        return parts
+    }
+
+    private fun pcmToWav(pcm: ByteArray, sampleRate: Int): ByteArray {
+        val output = ByteArrayOutputStream(44 + pcm.size)
+        fun writeInt(value: Int) {
+            repeat(4) { output.write(value ushr (it * 8) and 0xff) }
+        }
+        fun writeShort(value: Int) {
+            output.write(value and 0xff)
+            output.write(value ushr 8 and 0xff)
+        }
+        output.write("RIFF".toByteArray(Charsets.US_ASCII))
+        writeInt(36 + pcm.size)
+        output.write("WAVEfmt ".toByteArray(Charsets.US_ASCII))
+        writeInt(16)
+        writeShort(1)
+        writeShort(1)
+        writeInt(sampleRate)
+        writeInt(sampleRate * 2)
+        writeShort(2)
+        writeShort(16)
+        output.write("data".toByteArray(Charsets.US_ASCII))
+        writeInt(pcm.size)
+        output.write(pcm)
+        return output.toByteArray()
+    }
+
 
     /**
      * 触发插件事件。

@@ -294,8 +294,8 @@ object SharedListeningContextHelper {
         val currentPlayback = playbackState?.takeIf {
             assistantId.isNotBlank() && it.assistantId == assistantId &&
                 it.playState == PlayState.PLAYING && it.currentSong != null
-        } ?: return "当前没有音乐正在播放。"
-        val currentSong = currentPlayback.currentSong ?: return "当前没有音乐正在播放。"
+        } ?: return null
+        val currentSong = currentPlayback.currentSong ?: return null
 
         val lyricLine = currentPlayback.let { state ->
             val lines = state.lyrics?.takeIf { it.songId == state.currentSong?.id }?.lines.orEmpty()
@@ -316,6 +316,7 @@ object SharedListeningContextHelper {
                 "play" -> "开始播放"
                 "pause" -> "暂停"
                 "resume" -> "继续播放"
+                "qualified_listen" -> "听过大部分"
                 "finish" -> "听完"
                 "close" -> "退出共听"
                 else -> "播放"

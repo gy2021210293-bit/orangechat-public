@@ -34,13 +34,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -106,13 +104,16 @@ fun ModelSelector(
     modifier: Modifier = Modifier,
     onlyIcon: Boolean = false,
     allowClear: Boolean = false,
+    onClear: (() -> Unit)? = null,
+    customTrigger: (@Composable (model: Model?, onClick: () -> Unit) -> Unit)? = null,
     onSelect: (Model) -> Unit
 ) {
     var popup by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val model = providers.findModelById(modelId ?: Uuid.random())
+    val model = modelId?.let { providers.findModelById(it) }
 
-    if (!onlyIcon) {
+    if (customTrigger != null) {
+        customTrigger(model) { popup = true }
+    } else if (!onlyIcon) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -155,6 +156,7 @@ fun ModelSelector(
             onClick = {
                 popup = true
             },
+            modifier = modifier,
         ) {
             if (model != null) {
                 AutoAIIcon(
@@ -173,13 +175,7 @@ fun ModelSelector(
     }
 
     if (popup) {
-        val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = {
-                popup = false
-            },
-            sheetState = state,
-        ) {
+        ChatPickerSheet(onDismissRequest = { popup = false }) { dismiss ->
             Column(
                 modifier = Modifier
                     .padding(8.dp)
@@ -190,23 +186,32 @@ fun ModelSelector(
                 val filteredProviderSettings = providers.fastFilter {
                     it.enabled && it.models.fastAny { model -> model.type == type }
                 }
+                if (onClear != null && modelId != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                onClear()
+                                dismiss()
+                            }
+                        ) {
+                            Text("恢复跟随聊天模型")
+                        }
+                    }
+                }
                 ModelList(
                     currentModel = modelId,
                     providers = filteredProviderSettings,
                     modelType = type,
                     onSelect = {
                         onSelect(it)
-                        scope.launch {
-                            state.hide()
-                            popup = false
-                        }
+                        dismiss()
                     },
-                    onDismiss = {
-                        scope.launch {
-                            state.hide()
-                            popup = false
-                        }
-                    }
+                    onDismiss = dismiss,
                 )
             }
         }
@@ -227,9 +232,9 @@ private fun ColumnScope.ModelList(
         .collectAsStateWithLifecycle()
 
     val favoriteModels = settings.value.favoriteModels.mapNotNull { modelId ->
-        val model = settings.value.providers.findModelById(modelId) ?: return@mapNotNull null
+        val model = providers.findModelById(modelId) ?: return@mapNotNull null
         if (model.type != modelType) return@mapNotNull null
-        val provider = model.findProvider(providers = settings.value.providers, checkOverwrite = false) ?: return@mapNotNull null
+        val provider = model.findProvider(providers = providers, checkOverwrite = false) ?: return@mapNotNull null
         model to provider
     }
 
@@ -602,7 +607,11 @@ private fun ModelItem(
     Card(
         modifier = modifier,
         colors = CardDefaults.cardColors(
-            containerColor = if (select) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+            containerColor = when {
+                select -> MaterialTheme.colorScheme.primaryContainer
+                isInPageChatPicker -> Color.Transparent
+                else -> MaterialTheme.colorScheme.surface
+            },
             contentColor = if (select) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
         )
     ) {

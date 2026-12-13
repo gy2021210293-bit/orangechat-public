@@ -149,7 +149,7 @@
   <string name="assistant_page_template_variables_label">Variables:</string>
   <string name="assistant_page_thinking_budget">Thinking Budget</string>
   <string name="assistant_page_time_reminder">Time Reminder</string>
-  <string name="assistant_page_time_reminder_desc">Automatically inject time reminders before messages with large time gaps to help AI understand conversation intervals</string>
+  <string name="assistant_page_time_reminder_desc">Keep time reminders for long gaps and mark each day in chat history so AI can distinguish dates</string>
   <string name="assistant_page_title">Assistant Settings</string>
   <string name="assistant_page_top_p">Top P</string>
   <string name="assistant_page_top_p_value">Top P: %s</string>
@@ -160,6 +160,10 @@
   <string name="assistant_page_split_bubble_by_line_desc">Split the reply into separate chat bubbles at each line break the model writes</string>
   <string name="assistant_page_split_user_bubble_by_line_title">Split User Messages by Line</string>
   <string name="assistant_page_split_user_bubble_by_line_desc">Split your sent messages into separate chat bubbles at each line break</string>
+  <string name="assistant_page_tool_result_keep_recent">Tool result history</string>
+  <string name="assistant_page_tool_result_keep_recent_desc">Omit old tool results from model context in batches; complete results remain in chat history.</string>
+  <string name="assistant_page_tool_result_keep_all">Keep all</string>
+  <string name="assistant_page_tool_result_keep_count">Keep full results for the latest %1$d messages</string>
   <string name="audio">Audio</string>
   <string name="avatar_cancel">Cancel</string>
   <string name="avatar_change_avatar">Change Avatar</string>
@@ -181,12 +185,13 @@
   <string name="backup_page_delete">Delete</string>
   <string name="backup_page_delete_failed">Delete failed: %s</string>
   <string name="backup_page_delete_success">Delete successful</string>
-  <string name="backup_page_export_desc">Export app data to a file</string>
+  <string name="backup_page_export_desc">Export chats and built-in app data. Plugin data is excluded.</string>
   <string name="backup_page_exporting">Exporting...</string>
   <string name="backup_page_files">Files</string>
   <string name="backup_page_import_chatbox_desc">Import ChatBox provider configurations and full chat history</string>
   <string name="backup_page_import_cherry_studio_desc">Import Cherry Studio provider configurations</string>
-  <string name="backup_page_import_desc">Import local backup file</string>
+  <string name="backup_page_import_desc">Replace built-in app data from a backup after restarting.</string>
+  <string name="backup_page_local_restore_rolled_back">The backup could not be restored. Your existing data was kept.</string>
   <string name="backup_page_import_export">Local</string>
   <string name="backup_page_import_from_chatbox">Import from ChatBox</string>
   <string name="backup_page_import_from_cherry_studio">Import from Cherry Studio</string>
@@ -608,6 +613,7 @@
   <string name="reasoning_picker_hint">Not all models support depth adjustment. Refer to the model and provider documentation.</string>
   <string name="reasoning_picker_title">Adjust Model Thinking Depth</string>
   <string name="reasoning_xhigh">XHigh</string>
+  <string name="reasoning_max">Max</string>
   <string name="regenerate">Regenerate</string>
   <string name="regenerate_confirm_message">Are you sure you want to regenerate this message?</string>
   <string name="render_with_webview">Render with WebView</string>
@@ -652,6 +658,8 @@
   <string name="search_page_rebuild_index_desc">This will clear the existing index and re-scan all chat history. The more messages, the longer it takes. Continue?</string>
   <string name="search_page_rebuilding">Rebuilding index (%1$d / %2$d)...</string>
   <string name="search_page_rebuilding_simple">Rebuilding index...</string>
+  <string name="search_page_scope_current_assistant">Current Assistant</string>
+  <string name="search_page_scope_all_assistants">All Assistants</string>
   <string name="search_page_title">Search Messages</string>
   <string name="search_page_untitled">Untitled</string>
   <string name="search_picker_title">Search Settings</string>
@@ -811,7 +819,7 @@
   <string name="setting_model_page_chat_model_desc">Global default chat model</string>
   <string name="setting_model_page_compress_model">Compress Model</string>
   <string name="setting_model_page_compress_model_desc">Model for compressing conversation history</string>
-  <string name="setting_model_page_compress_prompt_vars">Variables: {content}, {target_tokens}, {additional_context}</string>
+  <string name="setting_model_page_compress_prompt_vars">Variables: {content}, {target_tokens}, {additional_context}, {previous_summary}</string>
   <string name="setting_model_page_ocr_model">OCR Model</string>
   <string name="setting_model_page_ocr_model_desc">Model used for optical character recognition on images</string>
   <string name="setting_model_page_ocr_prompt_vars">Variables: Image data: {images}</string>
@@ -1060,8 +1068,10 @@
   <string name="skills_page_empty_hint">Tap the + button at the bottom right to add a Skill</string>
   <string name="skills_page_empty_title">No Skills</string>
   <string name="skills_page_import_confirm">Import</string>
+  <string name="skills_page_import">Import Skill</string>
   <string name="skills_page_import_description">Enter a GitHub repository URL, and the SKILL.md file in the root directory will be downloaded automatically.</string>
   <string name="skills_page_import_failed">Import failed: %s</string>
+  <string name="skills_page_import_from_file">Import Markdown file</string>
   <string name="skills_page_import_from_github">Import from GitHub</string>
   <string name="skills_page_import_success">Skill imported: %s</string>
   <string name="skills_page_more_actions">More actions</string>
@@ -1084,6 +1094,28 @@
   <string name="stats_page_heatmap_less">Less</string>
   <string name="stats_page_heatmap_more">More</string>
   <string name="stats_page_heatmap_title">Chat Heatmap</string>
+  <string name="stats_page_usage_title">Token usage</string>
+  <string name="stats_page_range_7d">7 days</string>
+  <string name="stats_page_range_30d">30 days</string>
+  <string name="stats_page_range_90d">90 days</string>
+  <string name="stats_page_range_all">All</string>
+  <string name="stats_page_cache_hit_rate">Cache hit rate</string>
+  <string name="stats_page_usage_daily">Daily usage</string>
+  <string name="stats_page_usage_monthly">Monthly usage</string>
+  <string name="stats_page_usage_period_total">Total for this period</string>
+  <string name="stats_page_by_model">By model</string>
+  <string name="stats_page_by_source">By source</string>
+  <string name="stats_page_other">Other</string>
+  <string name="stats_page_unknown_model">Unknown model</string>
+  <string name="stats_page_no_usage">No token usage in this period</string>
+  <string name="stats_page_source_chat">Chat</string>
+  <string name="stats_page_source_compression">Compression</string>
+  <string name="stats_page_source_title">Titles</string>
+  <string name="stats_page_source_suggestion">Suggestions</string>
+  <string name="stats_page_source_translation">Translation</string>
+  <string name="stats_page_source_memory">Memory</string>
+  <string name="stats_page_source_ocr">OCR</string>
+  <string name="stats_page_source_proactive">Proactive</string>
   <string name="stats_page_input_tokens">Input Tokens</string>
   <string name="stats_page_launch_count">App Launch Count</string>
   <string name="stats_page_output_tokens">Output Tokens</string>
@@ -1234,4 +1266,10 @@
 
   <string name="plugin_security_banner">⚠ Plugins can make network requests and access system data you have authorized. Only install plugins from trusted sources.</string>
   <string name="web_server_security_warning_no_jwt">⚠ JWT authentication is not enabled or the password is empty. Anyone who can access this address can read your conversation records. It is strongly recommended to set a password and enable JWT immediately.</string>
+  <string name="image_crop_rotate">Rotate</string>
+  <string name="image_crop_reset">Reset</string>
+  <string name="image_crop_free">Free</string>
+  <string name="image_crop_original">Original</string>
+  <string name="image_crop_load_failed">Couldn\'t load the image</string>
+  <string name="image_crop_failed">Couldn\'t crop the image</string>
 </resources>

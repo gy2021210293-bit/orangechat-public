@@ -22,4 +22,9 @@ sealed class AppEvent {
         val code: String?,
         val error: String?,
     ) : AppEvent()
+
+    /**
+     * 导航到指定会话聊天页（例如由 [JUMP] 标记触发的前台直接导航）
+     */
+    data class NavigateToChat(val conversationId: String) : AppEvent()
 }

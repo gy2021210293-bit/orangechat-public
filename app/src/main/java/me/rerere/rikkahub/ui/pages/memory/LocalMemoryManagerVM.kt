@@ -9,6 +9,7 @@ package me.rerere.rikkahub.ui.pages.memory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -26,14 +28,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.memory.v1.ConsolidationServiceResult
-import me.rerere.rikkahub.data.memory.v1.MemoryConsolidationService
+import me.rerere.rikkahub.data.memory.v1.ManualConsolidationState
+import me.rerere.rikkahub.data.memory.v1.ManualMemoryConsolidation
 import me.rerere.rikkahub.data.memory.v1.MemoryConstants
 import me.rerere.rikkahub.data.memory.v1.MemoryDateUtils
 import me.rerere.rikkahub.data.memory.v1.MemoryEmbeddingService
 import me.rerere.rikkahub.data.memory.v1.MemoryRepositoryV1
+import me.rerere.rikkahub.data.memory.v1.ProfileDraftMetadataJson
+import me.rerere.rikkahub.data.memory.v1.RevisionConflictException
+import me.rerere.rikkahub.data.memory.v1.isOrphanExperienceSuggestion
+import me.rerere.rikkahub.data.memory.v1.db.MemoryUserProfileEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryCardEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryDailyNoteEntity
+import me.rerere.rikkahub.data.memory.v1.db.MemoryConsolidationRunEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryEProposalEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryExperienceCoordinateEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryFactAuditEntity
@@ -51,7 +58,7 @@ class LocalMemoryManagerVM(
     private val repository: MemoryRepositoryV1,
     private val settingsStore: SettingsStore? = null,
     private val embeddingService: MemoryEmbeddingService? = null,
-    private val consolidationService: MemoryConsolidationService? = null,
+    private val manualConsolidation: ManualMemoryConsolidation? = null,
     private val currentSettingsProvider: (() -> Settings?)? = null,
     coroutineScope: CoroutineScope? = null,
 ) : ViewModel() {
@@ -60,6 +67,8 @@ class LocalMemoryManagerVM(
 
     val searchQuery = MutableStateFlow("")
     val selectedStatus = MutableStateFlow<String?>(null)
+
+    val selfOnly = MutableStateFlow(false)
 
     private val _revisions = MutableStateFlow<List<MemoryRevisionEntity>>(emptyList())
     val revisions: StateFlow<List<MemoryRevisionEntity>> = _revisions.asStateFlow()
@@ -70,6 +79,11 @@ class LocalMemoryManagerVM(
     val dailyNotes: StateFlow<List<MemoryDailyNoteEntity>> = repository.getDailyNotesFlow(ownerType, ownerId)
         .flowOn(Dispatchers.IO)
         .stateIn(scope, SharingStarted.Lazily, emptyList())
+
+    val failedConsolidationRuns: StateFlow<List<MemoryConsolidationRunEntity>> =
+        repository.getFailedConsolidationRunsFlow(ownerType, ownerId)
+            .flowOn(Dispatchers.IO)
+            .stateIn(scope, SharingStarted.Lazily, emptyList())
 
     val pendingProposals: StateFlow<List<MemoryProposalEntity>> = repository.getPendingProposalsFlow(ownerType, ownerId)
         .flowOn(Dispatchers.IO)
@@ -90,6 +104,19 @@ class LocalMemoryManagerVM(
     val pendingEProposals: StateFlow<List<MemoryEProposalEntity>> = repository.getPendingEProposalsFlow(ownerType, ownerId)
         .flowOn(Dispatchers.IO)
         .stateIn(scope, SharingStarted.Lazily, emptyList())
+
+    // 以提议目标卡 id 为键，解析其当前有效版本（被取代时沿 supersededBy 链转投）；解析失败时保留原卡供 UI 标记失效
+    val pendingEProposalCards: StateFlow<Map<String, MemoryCardEntity?>> = pendingEProposals
+        .mapLatest { proposals ->
+            val ids = proposals.map { it.memoryCardId }.filter { it.isNotBlank() }.distinct()
+            if (ids.isEmpty()) {
+                emptyMap<String, MemoryCardEntity?>()
+            } else {
+                ids.associateWith { id -> repository.resolveCurrentCard(id) ?: repository.getCardById(id) }
+            }
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(scope, SharingStarted.Lazily, emptyMap())
 
     val pendingProposalCards: StateFlow<Map<String, MemoryCardEntity>> = pendingProposals
         .mapLatest { proposals ->
@@ -130,7 +157,18 @@ class LocalMemoryManagerVM(
         .mapLatest { tasks ->
             tasks.associate { task ->
                 val description = when (task.targetType) {
-                    "CARD", "EXPERIENCE" -> repository.getCardById(task.targetId)?.content
+                    "CARD" -> repository.getCardById(task.targetId)?.content
+                    "EXPERIENCE" -> if (task.isOrphanExperienceSuggestion) {
+                        repository.getExperiencesByCardId(task.targetId)
+                            .filter {
+                                it.ownerType == ownerType && it.ownerId == ownerId &&
+                                    it.status == MemoryExperienceCoordinateEntity.STATUS_CURRENT
+                            }
+                            .joinToString("\n\n") { it.meaning }
+                            .ifBlank { "没有活跃经验" }
+                    } else {
+                        repository.getCardById(task.targetId)?.content
+                    }
                     "PROPOSAL" -> repository.getPendingProposals(ownerType, ownerId)
                         .firstOrNull { it.id == task.targetId }?.let { "${it.title}\n${it.content}" }
                     "TIMELINE" -> repository.getTimeline(task.targetId)?.let { "${it.title}\n${it.summary}" }
@@ -143,27 +181,92 @@ class LocalMemoryManagerVM(
         .flowOn(Dispatchers.IO)
         .stateIn(scope, SharingStarted.Lazily, emptyMap())
 
-    private val _isConsolidating = MutableStateFlow(false)
-    val isConsolidating: StateFlow<Boolean> = _isConsolidating.asStateFlow()
-
-    private val _consolidationMessage = MutableStateFlow<String?>(null)
-    val consolidationMessage: StateFlow<String?> = _consolidationMessage.asStateFlow()
+    private val localConsolidationState = MutableStateFlow(ManualConsolidationState())
+    private val assistantConsolidation = manualConsolidation.takeIf { ownerType == MemoryConstants.OWNER_TYPE_ASSISTANT }
+    val consolidationState = assistantConsolidation?.observe(ownerId) ?: localConsolidationState.asStateFlow()
 
     val cards: StateFlow<List<MemoryCardEntity>> = combine(
         searchQuery,
         selectedStatus,
-    ) { query, status ->
-        Pair(query.trim(), status)
-    }.flatMapLatest { (query, status) ->
-        if (query.isEmpty()) {
+        selfOnly,
+    ) { query, status, self ->
+        Triple(query.trim(), status, self)
+    }.flatMapLatest { (query, status, self) ->
+        val results = if (query.isEmpty()) {
             repository.getCardsFlow(ownerType, ownerId, status)
         } else {
-            val statusList = if (status != null) listOf(status) else null
-            flow {
-                emit(repository.search(query, ownerType, ownerId, statusList))
+            flow { emit(repository.search(query, ownerType, ownerId, status?.let { listOf(it) })) }
+        }
+        if (self) results.map { cards -> cards.filter { it.category == MemoryConstants.CATEGORY_SELF } }
+        else results
+    }.flowOn(Dispatchers.IO)
+        .stateIn(scope, SharingStarted.Lazily, emptyList())
+
+    val userProfile: StateFlow<MemoryUserProfileEntity?> = repository.getUserProfileFlow(ownerId)
+        .flowOn(Dispatchers.IO)
+        .stateIn(scope, SharingStarted.Lazily, null)
+
+    fun saveUserProfile(content: String, expectedRevision: Int) {
+        if (ownerType != MemoryConstants.OWNER_TYPE_ASSISTANT) return
+        scope.launch(Dispatchers.IO) {
+            repository.saveUserProfile(ownerId, expectedRevision, content, MemoryConstants.ACTOR_MANUAL)
+        }
+    }
+
+    fun reviewUserProfile(expectedRevision: Int, approve: Boolean) {
+        if (ownerType != MemoryConstants.OWNER_TYPE_ASSISTANT) return
+        scope.launch(Dispatchers.IO) {
+            repository.reviewUserProfile(ownerId, expectedRevision, approve)
+        }
+    }
+
+    val profileDraftSaveFailure: StateFlow<MemoryMaintenanceTaskEntity?> = repository
+        .getPendingMaintenanceTasksFlow(ownerType, ownerId)
+        .map { tasks ->
+            tasks.firstOrNull { it.taskType == "PROFILE_DRAFT_SAVE_FAILED" && it.targetType == "USER_PROFILE" && it.targetId == ownerId }
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(scope, SharingStarted.Lazily, null)
+
+    fun retrySaveUserProfileDraft(task: MemoryMaintenanceTaskEntity) {
+        if (ownerType != MemoryConstants.OWNER_TYPE_ASSISTANT) return
+        scope.launch(Dispatchers.IO) {
+            try {
+                val current = repository.getUserProfile(ownerId)
+                val expectedRevision = current?.revision ?: 0
+                val metadata = ProfileDraftMetadataJson.parse(task.metadata)
+                val success = repository.proposeUserProfile(
+                    ownerId = ownerId,
+                    expectedRevision = expectedRevision,
+                    content = task.suggestion,
+                    sourceMessageIds = emptyList(),
+                    sourceCardIds = emptyList(),
+                    sourceMessageRefsJson = metadata.sourceMessageRefsJson,
+                    sourceCardRefsJson = metadata.sourceCardRefsJson,
+                )
+                if (success) {
+                    repository.resolveMaintenanceTask(task.id, "RESOLVED", MemoryConstants.ACTOR_USER)
+                }
+            } catch (e: Exception) {
+                // ignore
             }
         }
-    }.flowOn(Dispatchers.IO)
+    }
+
+    fun dismissProfileDraftSaveFailure(taskId: String) {
+        scope.launch(Dispatchers.IO) {
+            repository.resolveMaintenanceTask(taskId, "DISMISSED", MemoryConstants.ACTOR_USER)
+        }
+    }
+
+    val alwaysInjectSelfCards: StateFlow<List<MemoryCardEntity>> = repository
+        .getCardsFlow(ownerType, ownerId, MemoryConstants.STATUS_ACTIVE)
+        .mapLatest { activeCards ->
+            activeCards.filter {
+                it.category == MemoryConstants.CATEGORY_SELF && it.alwaysInject
+            }
+        }
+        .flowOn(Dispatchers.IO)
         .stateIn(scope, SharingStarted.Lazily, emptyList())
 
     val cardExperiences: StateFlow<Map<String, MemoryExperienceCoordinateEntity>> = cards
@@ -262,12 +365,26 @@ class LocalMemoryManagerVM(
 
     fun archiveCard(id: String, expectedRevision: Int) {
         scope.launch(Dispatchers.IO) {
-            repository.archiveCard(
-                id = id,
-                expectedRevision = expectedRevision,
-                actor = MemoryConstants.ACTOR_MANUAL,
-                reason = "手动归档",
-            )
+            try {
+                repository.archiveCard(
+                    id = id,
+                    expectedRevision = expectedRevision,
+                    actor = MemoryConstants.ACTOR_MANUAL,
+                    reason = "手动归档",
+                )
+            } catch (_: RevisionConflictException) {
+                val latest = repository.getCardById(id) ?: return@launch
+                try {
+                    repository.archiveCard(
+                        id = id,
+                        expectedRevision = latest.revision,
+                        actor = MemoryConstants.ACTOR_MANUAL,
+                        reason = "手动归档",
+                    )
+                } catch (_: RevisionConflictException) {
+                    return@launch
+                }
+            }
             embeddingService?.cancelSyncJob(id)
         }
     }
@@ -306,46 +423,12 @@ class LocalMemoryManagerVM(
     fun consolidateDate(
         date: String = MemoryDateUtils.getYesterdayMemoryDate(),
         force: Boolean = true,
-        onComplete: ((Boolean, String) -> Unit)? = null,
     ) {
         if (ownerType != MemoryConstants.OWNER_TYPE_ASSISTANT) {
-            _consolidationMessage.value = "每日整理仅支持助手专属记忆"
-            onComplete?.invoke(false, "每日整理仅支持助手专属记忆")
+            localConsolidationState.value = ManualConsolidationState(message = "每日整理仅支持助手专属记忆")
             return
         }
-        val service = consolidationService ?: return
-        if (_isConsolidating.value) return
-        scope.launch(Dispatchers.IO) {
-            _isConsolidating.value = true
-            _consolidationMessage.value = "正在整理 $date 对话与长期事实..."
-            val result = try {
-                service.consolidateDate(ownerType, ownerId, date, force)
-            } catch (e: Exception) {
-                ConsolidationServiceResult.Failed(e.javaClass.simpleName, e.message ?: "未知异常")
-            }
-            _isConsolidating.value = false
-            when (result) {
-                is ConsolidationServiceResult.Success -> {
-                    val msg = if (result.skippedByFingerprint) {
-                        "$date 无新对话，已保持最新"
-                    } else {
-                        "$date 整理成功：新增日记，应用 ${result.appliedPatches} 条记忆变更"
-                    }
-                    _consolidationMessage.value = msg
-                    onComplete?.invoke(true, msg)
-                }
-                is ConsolidationServiceResult.Skipped -> {
-                    val msg = "跳过整理: ${result.reason}"
-                    _consolidationMessage.value = msg
-                    onComplete?.invoke(true, msg)
-                }
-                is ConsolidationServiceResult.Failed -> {
-                    val msg = "整理失败: ${result.message}"
-                    _consolidationMessage.value = msg
-                    onComplete?.invoke(false, msg)
-                }
-            }
-        }
+        assistantConsolidation?.start(ownerId, date, force)
     }
 
     fun deleteDailyNote(memoryDate: String) {
@@ -381,6 +464,60 @@ class LocalMemoryManagerVM(
         }
     }
 
+    fun observeActiveMemoryCards() = repository.getCardsFlow(ownerType, ownerId, MemoryConstants.STATUS_ACTIVE)
+
+    fun addExistingMemoryToEmptyTimeline(task: MemoryMaintenanceTaskEntity, cardId: String, onResult: (String?) -> Unit) {
+        runMaintenanceAction(onResult) {
+            repository.addExistingMemoryToEmptyTimeline(task, cardId)
+            null
+        }
+    }
+
+    fun splitOversizedTimeline(task: MemoryMaintenanceTaskEntity, onResult: (String?) -> Unit) {
+        runMaintenanceAction(onResult) {
+            val count = repository.splitOversizedTimeline(task)
+            loadMemoryMapData()
+            "已拆分为 ${count} 条时间线"
+        }
+    }
+
+    fun saveEmptyTimelineAsMemory(
+        task: MemoryMaintenanceTaskEntity,
+        content: String,
+        category: String,
+        factKey: String?,
+        alwaysInject: Boolean,
+        onResult: (String?) -> Unit,
+    ) {
+        runMaintenanceAction(onResult) {
+            val card = repository.saveEmptyTimelineAsMemory(task, content, category, factKey, alwaysInject)
+            triggerSyncEmbedding(card)
+            null
+        }
+    }
+
+    fun archiveOrphanExperiences(task: MemoryMaintenanceTaskEntity, onResult: (String?) -> Unit) {
+        runMaintenanceAction(onResult) {
+            repository.archiveOrphanExperiences(task)
+            null
+        }
+    }
+
+    private fun runMaintenanceAction(onResult: (String?) -> Unit, action: suspend () -> String?) {
+        scope.launch(Dispatchers.IO) {
+            val message = try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                e.message ?: "整理操作未完成"
+            } catch (_: Exception) {
+                "整理操作失败，请重试"
+            }
+            withContext(Dispatchers.Main) { onResult(message) }
+        }
+    }
+
     fun approveRelation(id: String) {
         scope.launch(Dispatchers.IO) {
             repository.approveRelation(id)
@@ -402,7 +539,8 @@ class LocalMemoryManagerVM(
     }
 
     fun clearConsolidationMessage() {
-        _consolidationMessage.value = null
+        assistantConsolidation?.clearMessage(ownerId)
+        localConsolidationState.value = ManualConsolidationState()
     }
 
     suspend fun getActiveTimelines(): List<MemoryTimelineEntity> = withContext(Dispatchers.IO) {

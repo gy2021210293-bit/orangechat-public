@@ -234,10 +234,10 @@ class ResponseAPI(
 
             // system instructions
             if (messages.any { it.role == MessageRole.SYSTEM }) {
-                val parts = messages.first { it.role == MessageRole.SYSTEM }.parts
+                val firstSystem = messages.first { it.role == MessageRole.SYSTEM }
                 put(
                     "instructions",
-                    parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text })
+                    firstSystem.parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text })
             }
 
             // messages
@@ -327,6 +327,9 @@ class ResponseAPI(
                     group.parts.forEach { part ->
                         when (part) {
                             is UIMessagePart.Reasoning -> {
+                                if (part.metadata?.get("kind")?.jsonPrimitiveOrNull?.contentOrNull == "thought") {
+                                    return@forEach
+                                }
                                 // 先输出累积的文本/图片内容
                                 if (contentBuffer.isNotEmpty()) {
                                     addContentItem(MessageRole.ASSISTANT, contentBuffer)

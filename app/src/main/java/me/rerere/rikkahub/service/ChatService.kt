@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.service
 
+import me.rerere.rikkahub.data.ai.markToolContextOmitted
+
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Context
@@ -27,6 +29,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -62,56 +67,65 @@ import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.canResumeToolExecution
 import me.rerere.ai.ui.finishPendingTools
 import me.rerere.ai.ui.finishReasoning
 import me.rerere.ai.ui.isEmptyInputMessage
-import me.rerere.ai.ui.isInvalidUnresumableToolMessage
 import me.rerere.ai.ui.limitContext
+import me.rerere.rikkahub.data.ai.ChatModelSelection
+import me.rerere.rikkahub.data.ai.LimitedChatModelSelector
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
+import me.rerere.rikkahub.data.ai.JumpTagHandler
 import me.rerere.rikkahub.data.ai.GenerationChunk
 import me.rerere.rikkahub.data.ai.GenerationHandler
 import me.rerere.rikkahub.data.ai.GENERATED_IMAGE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.GeneratedImageStatus
+import me.rerere.rikkahub.data.ai.buildCompressPrompt
+import me.rerere.rikkahub.data.ai.buildPreviousSummaryBlock
+import me.rerere.rikkahub.data.ai.extractCompressionSummaries
 import me.rerere.rikkahub.data.ai.generatedImageRequestOrNull
 import me.rerere.rikkahub.data.ai.generatedImageStatus
+import me.rerere.rikkahub.data.ai.splitMessagesForCompression
 import me.rerere.rikkahub.data.ai.toCardMessage
 import me.rerere.rikkahub.data.ai.toGeneratedImageRequestOrNull
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.LocalTools
 import me.rerere.rikkahub.data.ai.tools.PluginEventActor
 import me.rerere.rikkahub.data.ai.tools.PluginOperationEvent
+import me.rerere.rikkahub.data.ai.tools.isExpiredInsightEvent
+import me.rerere.rikkahub.data.ai.tools.CALENDAR_DAY_EVENT_SOURCE
+import me.rerere.rikkahub.data.ai.tools.calendarDayEventText
 import me.rerere.rikkahub.data.ai.tools.isSupportedPluginAction
 import me.rerere.rikkahub.data.ai.tools.toMessageNode
-import me.rerere.rikkahub.data.ai.tools.pluginOperationEventIdOrNull
-import me.rerere.rikkahub.data.ai.tools.pluginOperationEvents
 import me.rerere.rikkahub.data.ai.tools.SystemTools
 import me.rerere.rikkahub.data.ai.tools.ToolNaming
 import me.rerere.rikkahub.data.ai.tools.createSearchTools
 import me.rerere.rikkahub.data.ai.tools.createSkillTools
 import me.rerere.rikkahub.data.ai.tools.createWorkspaceTools
+import me.rerere.rikkahub.data.ai.tools.WorkspaceAgent
+import me.rerere.rikkahub.data.ai.tools.workspaceAgentToolNames
+import me.rerere.rikkahub.data.ai.tools.withoutDelegatedWorkspaceTools
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.plugin.loader.PluginLoader
 import me.rerere.rikkahub.plugin.provider.PluginToolProvider
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
-import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
-import me.rerere.rikkahub.data.ai.transformers.OcrTransformer
-import me.rerere.rikkahub.data.ai.transformers.PlaceholderTransformer
-import me.rerere.rikkahub.data.ai.transformers.PromptInjectionTransformer
 import me.rerere.rikkahub.data.ai.transformers.RegexOutputTransformer
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.ai.transformers.ThinkTagTransformer
-import me.rerere.rikkahub.data.ai.transformers.TimeReminderTransformer
-import me.rerere.rikkahub.data.ai.transformers.VoiceMessageTransformer
-import me.rerere.rikkahub.data.ai.transformers.WorkspaceReminderTransformer
+import me.rerere.rikkahub.data.ai.transformers.ThoughtTagTransformer
+import me.rerere.rikkahub.data.ai.transformers.PatTagTransformer
+import me.rerere.rikkahub.data.ai.tools.toPatDisplayText
+import me.rerere.rikkahub.data.ai.transformers.buildWorkspacePrompt
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceShellStatus
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
@@ -128,6 +142,7 @@ import me.rerere.rikkahub.data.memory.v1.MemoryRepositoryV1
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.model.toMessageNode
+import me.rerere.rikkahub.data.model.removeUnresumableToolCalls
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
@@ -157,20 +172,11 @@ enum class ChatErrorSolution {
     CheckTitleModelSettings,
 }
 
-private val inputTransformers by lazy {
-    listOf(
-        TimeReminderTransformer,
-        PromptInjectionTransformer,
-        PlaceholderTransformer,
-        DocumentAsPromptTransformer,
-        OcrTransformer,
-        VoiceMessageTransformer,
-    )
-}
-
 private val outputTransformers by lazy {
     listOf(
         ThinkTagTransformer,
+        ThoughtTagTransformer,
+        PatTagTransformer,
         Base64ImageToLocalFileTransformer,
         RegexOutputTransformer,
     )
@@ -192,6 +198,7 @@ class ChatService(
     private val pluginToolProvider: PluginToolProvider,
     private val pluginLoader: PluginLoader,
     private val workspaceRepository: WorkspaceRepository,
+    private val workspaceAgent: WorkspaceAgent,
     private val memoryBankService: MemoryBankService,
     private val folderRepository: FolderRepository,
     private val toolSurfaceBuilder: me.rerere.rikkahub.data.ai.tools.ToolSurfaceBuilder,
@@ -199,13 +206,24 @@ class ChatService(
     private val affectiveRepository: me.rerere.rikkahub.data.ai.affect.AffectiveRepository? = null,
     private val jevEventClassifier: me.rerere.rikkahub.data.ai.affect.JevEventClassifier? = null,
     private val desireScheduler: me.rerere.rikkahub.data.ai.desire.DesireScheduler? = null,
+    private val autonomousWakeScheduler: me.rerere.rikkahub.data.ai.desire.AutonomousWakeScheduler? = null,
+    private val memoryImageService: me.rerere.rikkahub.data.memory.v1.MemoryImageService? = null,
+    private val usageRecorder: me.rerere.rikkahub.data.ai.UsageRecorder? = null,
+    private val conversationJumpNavigator: ConversationJumpNavigator? = null,
 ) {
-    // workspace 系统提示注入 (依赖 workspaceRepository, 故在类内构造)
-    private val workspaceReminderTransformer = WorkspaceReminderTransformer(workspaceRepository)
+    private val navigator: ConversationJumpNavigator by lazy {
+        conversationJumpNavigator ?: ConversationJumpNavigator(
+            context = context,
+            appEventBus = org.koin.java.KoinJavaComponent.get(me.rerere.rikkahub.data.event.AppEventBus::class.java)
+        )
+    }
 
     // 统一会话管理
     private val sessions = ConcurrentHashMap<Uuid, ConversationSession>()
     private val _sessionsVersion = MutableStateFlow(0L)
+    private val limitedChatModelSelector = LimitedChatModelSelector { provider ->
+        providerManager.getProviderByType(provider).listModels(provider).mapTo(mutableSetOf()) { it.modelId }
+    }
 
     // 错误状态
     private val _errors = MutableStateFlow<List<ChatError>>(emptyList())
@@ -373,15 +391,23 @@ class ChatService(
         return getOrCreateSession(conversationId).state
     }
 
+    suspend fun recordCalendarDay(conversationId: Uuid, day: java.time.LocalDate) {
+        val journal = memoryImageService ?: return
+        val documents = journal.listDocuments("calendar_anniversary") as? JsonArray
+        val eventText = calendarDayEventText(day, documents ?: JsonArray(emptyList())) ?: return
+        recordPluginActionEvent(conversationId.toString(), CALENDAR_DAY_EVENT_SOURCE, "calendar_day", eventText)
+    }
+
     suspend fun recordPluginActionEvent(
         conversationId: String?,
         pluginId: String,
         action: String,
         taskName: String,
+        eventOccurredAt: Long = System.currentTimeMillis(),
     ): Boolean {
         val id = conversationId?.let { runCatching { Uuid.parse(it) }.getOrNull() } ?: return false
         if (!isSupportedPluginAction(pluginId, action) || taskName.isBlank()) return false
-        val occurredAt = System.currentTimeMillis()
+        val occurredAt = eventOccurredAt
 
         val session = getOrCreateSession(id)
         while (true) {
@@ -391,47 +417,94 @@ class ChatService(
         }
 
         return session.saveMutex.withLock {
-            val current = conversationRepo.getConversationById(id) ?: session.state.value
+            val persisted = conversationRepo.getConversationById(id)
+            val live = session.state.value
+            val liveNodeIds = live.messageNodes.map { it.id.toString() }.toSet()
+            val current = if (persisted != null &&
+                persisted.messageNodes.all { it.id.toString() in liveNodeIds }
+            ) {
+                persisted.copy(
+                    messageNodes = live.messageNodes,
+                    missingMessageNodeIds =
+                        (persisted.missingMessageNodeIds + live.missingMessageNodeIds) - liveNodeIds,
+                )
+            } else {
+                persisted ?: live
+            }
+            if (pluginId in setOf("orangechat.insight", CALENDAR_DAY_EVENT_SOURCE) &&
+                current.messageNodes.any { node ->
+                node.currentMessage.parts.filterIsInstance<UIMessagePart.Text>().any { part ->
+                    val storedName = part.metadata?.get("task_name")?.toString()?.trim('"')
+                    part.metadata?.get("plugin_id")?.toString()?.trim('"') == pluginId &&
+                        if (pluginId == CALENDAR_DAY_EVENT_SOURCE) {
+                            storedName?.substringBefore(" · ") == taskName.substringBefore(" · ")
+                        } else {
+                            storedName == taskName
+                        }
+                }
+            }) return@withLock true
             val event = PluginOperationEvent(
                 eventId = "manual:${Uuid.random()}",
                 pluginId = pluginId,
                 action = action,
                 taskName = taskName,
-                actor = PluginEventActor.USER,
+                actor = if (pluginId in setOf("orangechat.insight", CALENDAR_DAY_EVENT_SOURCE)) {
+                    PluginEventActor.SYSTEM
+                } else {
+                    PluginEventActor.USER
+                },
                 timestamp = occurredAt,
             )
             val updated = current.copy(
                 messageNodes = current.messageNodes + event.toMessageNode(),
                 updateAt = Instant.now(),
             )
-            saveConversation(id, updated)
+            conversationRepo.appendMessageNodes(updated, listOf(updated.messageNodes.last()))
+            session.state.value = updated
             true
         }
     }
 
-    private suspend fun appendCompletedPluginOperationEvents(conversationId: Uuid) {
-        val session = getOrCreateSession(conversationId)
-        session.saveMutex.withLock {
-            val current = getConversationFlow(conversationId).value
-            val existingEventIds = current.messageNodes
-                .flatMap { node -> node.messages.flatMap { message -> message.parts.filterIsInstance<UIMessagePart.Text>() } }
-                .mapNotNull { it.pluginOperationEventIdOrNull() }
-                .toSet()
-            val eventNodes = current.messageNodes
-                .flatMap { node -> node.messages }
-                .flatMap { message -> message.parts.filterIsInstance<UIMessagePart.Tool>() }
-                .flatMap { it.pluginOperationEvents() }
-                .filterNot { it.eventId in existingEventIds }
-                .distinctBy { it.eventId }
-                .map { it.toMessageNode() }
-            if (eventNodes.isNotEmpty()) {
-                saveConversation(
-                    conversationId,
-                    current.copy(
-                        messageNodes = current.messageNodes + eventNodes,
-                        updateAt = Instant.now(),
-                    ),
+    suspend fun pruneExpiredInsightEvents(assistantId: String) {
+        val parsedAssistantId = runCatching { Uuid.parse(assistantId) }.getOrNull() ?: return
+        conversationRepo.getConversationsOfAssistant(parsedAssistantId).first().forEach { listed ->
+            val session = sessions[listed.id]
+            if (session == null) {
+                val persisted = conversationRepo.getConversationById(listed.id) ?: return@forEach
+                val retained = persisted.messageNodes.filterNot { it.currentMessage.isExpiredInsightEvent(7) }
+                if (retained.size != persisted.messageNodes.size) {
+                    val removed = persisted.messageNodes.filterNot { it in retained }.map { it.id.toString() }.toSet()
+                    conversationRepo.updateConversation(persisted.copy(
+                        messageNodes = retained,
+                        missingMessageNodeIds = persisted.missingMessageNodeIds - removed,
+                    ))
+                }
+                return@forEach
+            }
+            while (true) {
+                val generationJob = session.getJob()
+                if (generationJob?.isActive != true) break
+                generationJob.join()
+            }
+            session.saveMutex.withLock {
+                val persisted = conversationRepo.getConversationById(listed.id) ?: return@withLock
+                val live = session.state.value
+                val liveIds = live.messageNodes.map { it.id.toString() }.toSet()
+                val current = if (persisted.messageNodes.all { it.id.toString() in liveIds }) {
+                    persisted.copy(
+                        messageNodes = live.messageNodes,
+                        missingMessageNodeIds = (persisted.missingMessageNodeIds + live.missingMessageNodeIds) - liveIds,
+                    )
+                } else persisted
+                val retained = current.messageNodes.filterNot { it.currentMessage.isExpiredInsightEvent(7) }
+                if (retained.size == current.messageNodes.size) return@withLock
+                val removed = current.messageNodes.filterNot { it in retained }.map { it.id.toString() }.toSet()
+                val updated = current.copy(
+                    messageNodes = retained,
+                    missingMessageNodeIds = current.missingMessageNodeIds - removed,
                 )
+                conversationRepo.updateConversation(updated)
+                session.state.value = updated
             }
         }
     }
@@ -444,6 +517,38 @@ class ChatService(
     fun getProcessingStatusFlow(conversationId: Uuid): StateFlow<String?> {
         val session = sessions[conversationId] ?: return MutableStateFlow(null)
         return session.processingStatus
+    }
+
+    internal fun getChatModelSelection(conversationId: Uuid): StateFlow<ChatModelSelection?> =
+        getOrCreateSession(conversationId).chatModelSelection.asStateFlow()
+
+    internal suspend fun selectRoundChatModel(
+        settings: Settings,
+        assistant: Assistant,
+        conversationId: Uuid,
+        resumedModelId: Uuid? = null,
+    ): Model? {
+        val configuredModelId = assistant.chatModelId ?: settings.chatModelId
+        val session = getOrCreateSession(conversationId)
+        val previous = session.chatModelSelection.value?.takeIf { it.model.id == resumedModelId }
+        val config = settings.limitedChatModels
+        val selection = if (resumedModelId != null &&
+            (config.enabled || previous?.isLimited == true || resumedModelId in config.candidateIds)
+        ) {
+            settings.findModelById(resumedModelId)?.let { model ->
+                ChatModelSelection(
+                    model,
+                    configuredModelId,
+                    previous?.isLimited ?: (resumedModelId != configuredModelId &&
+                        resumedModelId in config.candidateIds),
+                )
+            } ?: error("原回复使用的模型已移除，请重新生成消息")
+        } else {
+            limitedChatModelSelector.select(settings, configuredModelId)
+        }
+        currentCoroutineContext().ensureActive()
+        session.chatModelSelection.value = selection
+        return selection?.model
     }
 
     fun getConversationJobs(): Flow<Map<Uuid, Job?>> {
@@ -504,12 +609,76 @@ class ChatService(
         if (content.isEmptyInputMessage()) return
 
         val session = getOrCreateSession(conversationId)
-        session.getJob()?.cancel()
+        val autonomousJobToFinish = session.requestStopAfterCurrentAutonomousStep()
 
         val job = appScope.launch {
             var messagePersisted = false
             try {
-                val settings = settingsStore.settingsFlow.first()
+                val (settings, message) = session.messageSendMutex.withLock {
+                    if (autonomousJobToFinish != null) autonomousJobToFinish.join()
+                    else session.getJob()?.cancel()
+                    val settings = settingsStore.settingsFlow.first()
+
+                    // Persist each queued user message before claiming the generation slot. A later send can
+                    // cancel this generation only after its own message has been safely appended.
+                    val (assistant, processedContent, userMsgId) = session.saveMutex.withLock {
+                        val latestConversation = session.state.value
+                        val assistant = settings.getAssistantById(latestConversation.assistantId)
+                            ?: settings.getCurrentAssistant()
+                        val processedContent = preprocessUserInputParts(content, assistant)
+
+                        val userMessage = UIMessage(
+                            role = MessageRole.USER,
+                            parts = processedContent,
+                        )
+                        val newConversation = latestConversation.copy(
+                            messageNodes = latestConversation.messageNodes + userMessage.toMessageNode(),
+                        )
+                        saveConversation(conversationId, newConversation)
+                        Triple(assistant, processedContent, userMessage.id)
+                    }
+                    messagePersisted = true
+                    onMessagePersisted?.invoke(Result.success(Unit))
+                    if (!assistant.storyModeEnabled && assistant.isCompanionEnabled) {
+                        val text = processedContent.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+                        val receivedAt = System.currentTimeMillis()
+                        val generation = affectiveRepository?.generation(assistant) ?: 0L
+                        withContext(NonCancellable) {
+                            try {
+                                affectiveRepository?.onUserMessage(assistant, userMsgId.toString(), text, receivedAt, generation) {
+                                    if (text.isNotBlank() && assistant.usesJevClassifier) {
+                                        val recentConversation = session.state.value.currentMessages
+                                            .filter { it.id != userMsgId && (it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT) }
+                                            .takeLast(6).mapNotNull { message ->
+                                                message.toText().trim().takeIf { it.isNotEmpty() }
+                                                    ?.let { "${if (message.role == MessageRole.USER) "用户" else "助手"}：$it" }
+                                            }.joinToString("\n")
+                                        runCatching { jevEventClassifier?.classify(settings, assistant, text, recentConversation) }
+                                            .onFailure { Log.w(TAG, "Failed to classify companion event", it) }.getOrNull()
+                                    } else null
+                                }
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Failed to record companion message", e)
+                            }
+                        }
+                    }
+                    session.setJob(currentCoroutineContext()[Job])
+                    settings to Triple(assistant, processedContent, userMsgId)
+                }
+                val (assistant, processedContent, userMsgId) = message
+
+                val persistedUserMessage = UIMessage(
+                    id = userMsgId,
+                    role = MessageRole.USER,
+                    parts = processedContent,
+                )
+                appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        memoryImageService?.indexChatMessage(
+                            assistant.id.toString(), conversationId.toString(), persistedUserMessage
+                        )
+                    }.onFailure { Log.w(TAG, "Failed to index user chat images", it) }
+                }
 
                 // 用户发送消息时重置主动消息计时器（异步执行，不阻塞发消息主流程）
                 try {
@@ -521,41 +690,15 @@ class ChatService(
                     android.util.Log.w("ChatService", "Failed to reset proactive timer", e)
                 }
 
-                // 读取最新状态 -> 追加用户消息 -> 落库，整体加锁。
-                // 防止跟同一时刻可能在跑的标题生成/建议生成/语音通话挂断反馈互相覆盖对方刚写入的消息。
-                val (assistant, processedContent, userMsgId) = session.saveMutex.withLock {
-                    val latestConversation = session.state.value
-                    val assistant = settings.getAssistantById(latestConversation.assistantId)
-                        ?: settings.getCurrentAssistant()
-                    val processedContent = preprocessUserInputParts(content, assistant)
-
-                    val userMessage = UIMessage(
-                        role = MessageRole.USER,
-                        parts = processedContent,
-                    )
-                    val newConversation = latestConversation.copy(
-                        messageNodes = latestConversation.messageNodes + userMessage.toMessageNode(),
-                    )
-                    saveConversation(conversationId, newConversation)
-                    Triple(assistant, processedContent, userMessage.id)
-                }
-                messagePersisted = true
-                onMessagePersisted?.invoke(Result.success(Unit))
-
-                if (assistant.affectiveEnabled) {
-                    val affectiveText = processedContent.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
-                    runCatching {
-                        affectiveRepository?.onUserMessage(assistant, userMsgId.toString(), affectiveText)
-                    }.onFailure { Log.w(TAG, "Failed to update affective state", it) }
-                    val affectiveGeneration = affectiveRepository?.generation(assistant)
-                    if ((assistant.affectiveJevApiKey.isNotBlank() || assistant.affectiveJevProviderId != null) && affectiveText.isNotBlank()) appScope.launch {
-                        runCatching {
-                            val classification = jevEventClassifier?.classify(settings, assistant, affectiveText)
-                            affectiveRepository?.onClassified(
-                                assistant, userMsgId.toString(), classification?.event, classification?.source ?: "本地规则",
-                                affectiveGeneration ?: 0L,
-                            )
-                        }.onFailure { Log.w(TAG, "Failed to classify affective event", it) }
+                if (assistant.autonomousWakeEnabled) {
+                    try {
+                        autonomousWakeScheduler?.deferForUserMessage(
+                            assistant.id.toString(),
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to defer autonomous wake after user message", e)
                     }
                 }
 
@@ -662,7 +805,6 @@ class ChatService(
                 addError(e, conversationId, title = context.getString(R.string.error_title_send_message))
             }
         }
-        session.setJob(job)
         job.invokeOnCompletion { cause ->
             if (cause != null) {
                 onMessagePersisted?.invoke(Result.failure(cause))
@@ -890,13 +1032,13 @@ class ChatService(
                         )
                         saveConversation(conversationId, newConversation)
                     }
-                    handleMessageComplete(conversationId)
+                    handleMessageComplete(conversationId, includeLiveContext = false)
                 } else {
                     if (regenerateAssistantMsg) {
                         val conversation = session.state.value
                         val node = conversation.getMessageNodeByMessage(message)
                         val nodeIndex = conversation.messageNodes.indexOf(node)
-                        handleMessageComplete(conversationId, messageRange = 0..<nodeIndex)
+                        handleMessageComplete(conversationId, messageRange = 0..<nodeIndex, includeLiveContext = false)
                     } else {
                         session.saveMutex.withLock {
                             saveConversation(conversationId, session.state.value)
@@ -916,6 +1058,27 @@ class ChatService(
 
     // ---- 处理工具调用审批 ----
 
+    private val wakeToolApprovals = ConcurrentHashMap<Pair<Uuid, String>, CompletableDeferred<ToolApprovalState>>()
+
+    internal suspend fun awaitWakeToolApproval(
+        conversationId: Uuid,
+        toolCallId: String,
+        publish: suspend () -> Unit,
+    ): ToolApprovalState {
+        val key = conversationId to toolCallId
+        val decision = CompletableDeferred<ToolApprovalState>()
+        check(wakeToolApprovals.putIfAbsent(key, decision) == null)
+        return try {
+            publish()
+            decision.await()
+        } finally {
+            wakeToolApprovals.remove(key, decision)
+        }
+    }
+
+    internal suspend fun withWorkspaceTaskResults(conversationId: Uuid, messages: List<UIMessage>): List<UIMessage> =
+        workspaceAgent.withTaskResults(conversationId, messages)
+
     fun handleToolApproval(
         conversationId: Uuid,
         toolCallId: String,
@@ -923,17 +1086,25 @@ class ChatService(
         reason: String = "",
         answer: String? = null,
     ) {
+        val newApprovalState = when {
+            answer != null -> ToolApprovalState.Answered(answer)
+            approved -> ToolApprovalState.Approved
+            else -> ToolApprovalState.Denied(reason)
+        }
+        wakeToolApprovals[conversationId to toolCallId]?.let {
+            it.complete(newApprovalState)
+            return
+        }
         val session = getOrCreateSession(conversationId)
+        if (answer == null && session.state.value.currentMessages.any { message ->
+                message.metadata?.containsKey("autonomous_wake_tool_protocol") == true &&
+                    message.getTools().any { it.toolCallId == toolCallId }
+            }
+        ) return
         session.getJob()?.cancel()
 
         val job = appScope.launch {
             try {
-                val newApprovalState = when {
-                    answer != null -> ToolApprovalState.Answered(answer)
-                    approved -> ToolApprovalState.Approved
-                    else -> ToolApprovalState.Denied(reason)
-                }
-
                 val updatedNodes = session.saveMutex.withLock {
                     val conversation = session.state.value
                     val updatedNodes = conversation.messageNodes.map { node ->
@@ -967,7 +1138,17 @@ class ChatService(
 
                 // Only continue generation when all pending tools are handled
                 if (!hasPendingTools) {
-                    handleMessageComplete(conversationId)
+                    val resumesSkill = updatedNodes.lastOrNull()?.currentMessage?.getTools()?.any {
+                        it.toolCallId == toolCallId && it.toolName == "use_skill"
+                    } == true
+                    val modelId = updatedNodes.lastOrNull()?.currentMessage
+                        ?.takeIf { message -> message.getTools().any { it.toolCallId == toolCallId } }
+                        ?.modelId
+                    handleMessageComplete(
+                        conversationId,
+                        resumeStorySkillBatch = resumesSkill,
+                        resumedModelId = modelId,
+                    )
                 }
 
                 _generationDoneFlow.emit(conversationId)
@@ -982,32 +1163,119 @@ class ChatService(
 
     // ---- 处理消息补全 ----
 
+    internal fun assembleRequestTools(
+        assistant: Assistant,
+        settings: Settings,
+        tools: List<Tool>,
+        conversationId: String?,
+    ): List<Tool> = generationHandler.assembleRequestTools(assistant, settings, tools, conversationId, false)
+
+    internal suspend fun buildConversationTools(
+        assistant: Assistant,
+        settings: Settings,
+        model: Model,
+        conversationId: Uuid,
+        recentMessages: List<UIMessage>,
+        workspaceCwd: String?,
+        autonomousWake: Boolean = false,
+    ): List<Tool> = toolSurfaceBuilder.build(
+        assistant = assistant,
+        settings = if (me.rerere.ai.provider.BuiltInTools.Search in model.tools) {
+            settings.copy(enableWebSearch = false)
+        } else {
+            settings
+        },
+        invocationContext = me.rerere.rikkahub.data.ai.tools.ToolInvocationContext(
+            callerAssistantId = assistant.id.toString(),
+            callerConversationId = conversationId.toString(),
+            callerAssistantName = assistant.name,
+            imageGenerationSystemPrompt = assistant.imageGenerationSystemPrompt,
+            imageGenerationModelId = settings.imageGenerationModelId.toString(),
+            modelCanSeeImages = model.inputModalities.contains(
+                me.rerere.ai.provider.Modality.IMAGE,
+            ),
+        ),
+        recentMessages = recentMessages,
+        workspaceCwd = workspaceCwd,
+        autonomousWake = autonomousWake,
+    ).let { tools ->
+        withWorkspaceDelegate(tools, assistant, settings, conversationId, workspaceCwd)
+    }
+
+    internal suspend fun withWorkspaceDelegate(
+        tools: List<Tool>,
+        assistant: Assistant,
+        settings: Settings,
+        conversationId: Uuid,
+        workspaceCwd: String?,
+    ): List<Tool> {
+        val workspaceTools = tools.filter { it.name in workspaceAgentToolNames && it.approvalContext != null }
+        val delegateModel = assistant.workspaceAgentModelId?.let(settings::findModelById)
+            ?.takeIf { ModelAbility.TOOL in it.abilities }
+        val workspace = assistant.workspaceId?.toString()?.let { workspaceRepository.getById(it) }
+        if (workspace == null || workspaceTools.isEmpty() || delegateModel == null) {
+            return tools
+        }
+        return buildList {
+            addAll(tools.withoutDelegatedWorkspaceTools())
+            add(workspaceAgent.tool(
+                conversationId = conversationId,
+                assistantId = assistant.id,
+                model = delegateModel,
+                stream = assistant.streamOutput,
+                tools = workspaceTools,
+                workspaceName = workspace.name,
+                cwd = workspaceCwd,
+                workspacePrompt = buildWorkspacePrompt(workspace, workspaceCwd),
+                resolveCurrentTools = {
+                    val current = getConversationFlow(conversationId).value
+                    val latest = settingsStore.settingsFlow.first { !it.init }.getAssistantById(current.assistantId)
+                    if (latest?.id != assistant.id) {
+                        emptyList()
+                    } else {
+                        val workspaceId = current.workspaceId ?: latest.workspaceId
+                        createWorkspaceToolsIfReady(workspaceId?.toString(), current.workspaceCwd)
+                    }
+                },
+            ))
+        }
+    }
+
     private suspend fun handleMessageComplete(
         conversationId: Uuid,
-        messageRange: ClosedRange<Int>? = null
+        messageRange: ClosedRange<Int>? = null,
+        includeLiveContext: Boolean = true,
+        resumeStorySkillBatch: Boolean = false,
+        resumedModelId: Uuid? = null,
     ) {
         val settings = settingsStore.settingsFlow.first()
         val initialConversation = getConversationFlow(conversationId).value
-        val assistant = settings.getAssistantById(initialConversation.assistantId)
+        val baseAssistant = settings.getAssistantById(initialConversation.assistantId)
             ?: settings.getCurrentAssistant()
-        val model = settings.findModelById(assistant.chatModelId ?: settings.chatModelId) ?: return
+        val assistant = initialConversation.workspaceId?.let { baseAssistant.copy(workspaceId = it) }
+            ?: baseAssistant
 
-        val senderName = if (assistant.useAssistantAvatar) {
-            assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
-        } else {
-            model.displayName
-        }
+        run {
+            val model = selectRoundChatModel(settings, assistant, conversationId, resumedModelId) ?: return
 
-        // session 需要在 runCatching 外声明，以便 .onSuccess 中也能访问 saveMutex
-        val session = getOrCreateSession(conversationId)
+            val senderName = if (assistant.useAssistantAvatar) {
+                assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
+            } else {
+                model.displayName
+            }
 
-        runCatching {
+            // session 需要在 runCatching 外声明，以便 .onSuccess 中也能访问 saveMutex
+            val session = getOrCreateSession(conversationId)
+            var companionInputId: String? = null
+            var roundHasJump = false
+
+            runCatching {
 
             // reset suggestions
             updateConversation(conversationId, initialConversation.copy(chatSuggestions = emptyList()))
 
             // memory tool
-            if (!model.abilities.contains(ModelAbility.TOOL)) {
+            if (!assistant.storyModeEnabled && !model.abilities.contains(ModelAbility.TOOL)) {
                 if (settings.enableWebSearch || mcpManager.getAllAvailableTools().isNotEmpty()) {
                     addError(
                         IllegalStateException(context.getString(R.string.tools_warning)),
@@ -1018,11 +1286,13 @@ class ChatService(
             }
 
             // check invalid messages
-            checkInvalidMessages(conversationId)
+            if (!assistant.storyModeEnabled) checkInvalidMessages(conversationId)
             val conversation = getConversationFlow(conversationId).value
 
             // start generating
             generationHandler.generateText(
+                includeLiveContext = includeLiveContext,
+                resumeStorySkillBatch = resumeStorySkillBatch,
                 settings = settings,
                 model = model,
                 processingStatus = session.processingStatus,
@@ -1032,11 +1302,11 @@ class ChatService(
                     } else {
                         it
                     }
-                },
+                }.also { companionInputId = it.lastOrNull { message -> message.role == MessageRole.USER }?.id?.toString() },
                 assistant = assistant,
                 conversationSystemPrompt = conversation.customSystemPrompt,
                 workspaceCwd = conversation.workspaceCwd,
-                memories = if (assistant.isLegacySimpleMemoryEnabled) {
+                memories = if (!assistant.storyModeEnabled && assistant.isLegacySimpleMemoryEnabled) {
                     if (assistant.useGlobalMemory) {
                         memoryRepository.getGlobalMemories()
                     } else {
@@ -1045,32 +1315,25 @@ class ChatService(
                 } else {
                     emptyList()
                 },
-                inputTransformers = buildList {
-                    addAll(inputTransformers)
-                    add(templateTransformer)
-                    add(workspaceReminderTransformer)
-                },
-                outputTransformers = outputTransformers,
-                tools = toolSurfaceBuilder.build(
-                    assistant = assistant,
-                    settings = settings,
-                    invocationContext = me.rerere.rikkahub.data.ai.tools.ToolInvocationContext(
-                        callerAssistantId = assistant.id.toString(),
-                        callerConversationId = conversationId.toString(),
-                        callerAssistantName = assistant.name,
-                        userPatAction = settings.displaySetting.userPatAction,
-                        userPatSuffix = settings.displaySetting.userPatSuffix,
-                        imageGenerationSystemPrompt = assistant.imageGenerationSystemPrompt,
-                        imageGenerationModelId = settings.imageGenerationModelId.toString(),
-                        modelCanSeeImages = model.inputModalities.contains(
-                            me.rerere.ai.provider.Modality.IMAGE,
-                        ),
-                    ),
-                    recentMessages = conversation.currentMessages,
-                    workspaceCwd = conversation.workspaceCwd,
+                inputTransformers = me.rerere.rikkahub.data.ai.sharedInputTransformers(
+                    templateTransformer, workspaceRepository,
                 ),
-                pluginPromptInjections = pluginToolProvider.getPluginPromptInjections(),
+                currentTurnTransform = { messages -> withWorkspaceTaskResults(conversationId, messages) },
+                outputTransformers = outputTransformers,
+                tools = if (assistant.storyModeEnabled) {
+                    if (assistant.enabledSkills.isEmpty() || ModelAbility.TOOL !in model.abilities) emptyList() else {
+                        me.rerere.rikkahub.data.ai.tools.createSkillTools(
+                            assistant.enabledSkills, skillManager.listSkills(), skillManager,
+                        )
+                    }
+                } else buildConversationTools(
+                    assistant, settings, model, conversationId, conversation.currentMessages, conversation.workspaceCwd,
+                ),
+                pluginPromptInjections = if (assistant.storyModeEnabled) emptyList() else {
+                    pluginToolProvider.getPluginPromptInjections()
+                },
                 conversationId = conversationId.toString(),
+                enableZipTool = false,
             ).onCompletion {
                 // 取消 Live Update 通知
                 cancelLiveUpdateNotification(conversationId)
@@ -1084,11 +1347,6 @@ class ChatService(
                 )
                 updateConversation(conversationId, updatedConversation)
 
-                withContext(NonCancellable) {
-                    runCatching { appendCompletedPluginOperationEvents(conversationId) }
-                        .onFailure { Log.w(TAG, "Failed to persist completed plugin events", it) }
-                }
-
                 // Show notification if app is not in foreground
                 if (!isForeground.value && settings.displaySetting.enableNotificationOnMessageGeneration) {
                     sendGenerationDoneNotification(conversationId, senderName)
@@ -1096,13 +1354,21 @@ class ChatService(
             }.collect { chunk ->
                 when (chunk) {
                     is GenerationChunk.Messages -> {
+                        val (cleanedMessages, jumpFound) = if (assistant.storyModeEnabled) {
+                            chunk.messages to false
+                        } else {
+                            JumpTagHandler.processMessages(chunk.messages)
+                        }
+                        if (jumpFound) {
+                            roundHasJump = true
+                        }
                         val updatedConversation = getConversationFlow(conversationId).value
-                            .updateCurrentMessages(chunk.messages)
+                            .updateCurrentMessages(cleanedMessages)
                         updateConversation(conversationId, updatedConversation)
 
                         // 如果应用不在前台，发送 Live Update 通知
                         if (!isForeground.value && settings.displaySetting.enableNotificationOnMessageGeneration && settings.displaySetting.enableLiveUpdateNotification) {
-                            sendLiveUpdateNotification(conversationId, chunk.messages, senderName)
+                            sendLiveUpdateNotification(conversationId, cleanedMessages, senderName)
                         }
                     }
                 }
@@ -1142,7 +1408,22 @@ class ChatService(
                     )
                     updateConversation(conversationId, latest)
                 }
+                // 生成完成后，若本次成功写入手账，将 journal_sources 的大块原料返回替换为摘要，
+                // 避免大块 JSON 长期占用上下文 token，同时保持后续轮次前缀缓存的稳定性。
+                latest = squashHistoricalJournalSources(latest)
+                if (latest !== getConversationFlow(conversationId).value) {
+                    updateConversation(conversationId, latest)
+                }
                 saveConversation(conversationId, latest)
+                latest.currentMessages.filter { it.role == MessageRole.ASSISTANT }.forEach { assistantMessage ->
+                    appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            memoryImageService?.indexChatMessage(
+                                assistant.id.toString(), conversationId.toString(), assistantMessage
+                            )
+                        }.onFailure { Log.w(TAG, "Failed to index generated chat images", it) }
+                    }
+                }
                 cards.forEach { (request, message) ->
                     ChatImageGenerationWorker.enqueue(
                         context, conversationId, message.id, request.jobId
@@ -1151,11 +1432,19 @@ class ChatService(
                 latest
             }
 
+            val lastUserIndex = finalConversation.currentMessages.indexOfLast { it.role == MessageRole.USER }
+            val replyExists = lastUserIndex >= 0 && finalConversation.currentMessages.drop(lastUserIndex + 1)
+                .any { it.role == MessageRole.ASSISTANT && it.toText().isNotBlank() }
+            if (!assistant.storyModeEnabled && replyExists && companionInputId != null) {
+                runCatching { affectiveRepository?.onAssistantReply(assistant, companionInputId) }
+                    .onFailure { Log.w(TAG, "Failed to record companion reply", it) }
+            }
+
             // 自动唤起网易云音乐：扫描刚完成的 assistant 文本中的 orpheus:// scheme
             try {
                 val lastAssistantMessage = finalConversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }
                 val messageText = lastAssistantMessage?.toText() ?: ""
-                launchNeteaseCloudMusic(messageText)
+                if (!assistant.storyModeEnabled) launchNeteaseCloudMusic(messageText)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to launch NetEase Cloud Music", e)
             }
@@ -1163,44 +1452,32 @@ class ChatService(
             // 检测并执行 [JUMP] 标记 - 正常聊天中的切屏（AI总是可以跳转，不需要开关）
             try {
                 val lastAssistantMessage = finalConversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }
-                val rawText = lastAssistantMessage?.parts?.filterIsInstance<UIMessagePart.Text>()
-                    ?.joinToString("\n") { it.text } ?: ""
-                if (rawText.contains("[JUMP]", ignoreCase = true)) {
-                    // 从展示给用户的消息文本中移除 [JUMP] 标记
-                    val cleanedText = rawText.replace("\\[JUMP]".toRegex(RegexOption.IGNORE_CASE), "").trim()
-                    if (lastAssistantMessage != null && cleanedText != rawText) {
-                        val cleanedMessage = lastAssistantMessage.copy(
-                            parts = lastAssistantMessage.parts.map { part ->
-                                if (part is UIMessagePart.Text) {
-                                    UIMessagePart.Text(part.text.replace("\\[JUMP]".toRegex(RegexOption.IGNORE_CASE), "").trim())
-                                } else {
-                                    part
+                val (cleanedMessage, finalJumpFound) = if (assistant.storyModeEnabled || lastAssistantMessage == null) {
+                    lastAssistantMessage to false
+                } else {
+                    JumpTagHandler.processMessage(lastAssistantMessage)
+                }
+                val shouldJump = roundHasJump || finalJumpFound
+                if (cleanedMessage != null && finalJumpFound) {
+                    val cleanedConversation = finalConversation.copy(
+                        messageNodes = finalConversation.messageNodes.map { node ->
+                            node.copy(
+                                messages = node.messages.map { msg ->
+                                    if (msg.id == cleanedMessage.id) cleanedMessage else msg
                                 }
-                            }
-                        )
-                        // 更新对话状态并持久化
-                        val cleanedConversation = finalConversation.copy(
-                            messageNodes = finalConversation.messageNodes.map { node ->
-                                node.copy(
-                                    messages = node.messages.map { msg ->
-                                        if (msg.id == cleanedMessage.id) cleanedMessage else msg
-                                    }
-                                )
-                            }
-                        )
-                        updateConversation(conversationId, cleanedConversation)
-                        saveConversation(conversationId, cleanedConversation)
-                    }
-                    // 拉起 RouteActivity 切屏（正常聊天中不受时间阈值限制）
-                    val jumpIntent = Intent(context, RouteActivity::class.java).apply {
-                        addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                                Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        )
-                        putExtra("conversationId", conversationId.toString())
-                    }
-                    context.startActivity(jumpIntent)
+                            )
+                        }
+                    )
+                    updateConversation(conversationId, cleanedConversation)
+                    saveConversation(conversationId, cleanedConversation)
+                }
+                if (shouldJump) {
+                    val replyContent = cleanedMessage?.toPatDisplayText()?.take(100) ?: ""
+                    navigator.navigateToConversation(
+                        conversationId = conversationId,
+                        title = senderName,
+                        content = replyContent,
+                    )
                     Log.d(TAG, "[JUMP] detected in normal chat, force jump to conversation $conversationId")
                 }
             } catch (e: Exception) {
@@ -1232,11 +1509,13 @@ class ChatService(
                 Log.w(TAG, "Failed to trigger message_received event", e)
             }
 
-            launchWithConversationReference(conversationId) {
-                generateTitle(conversationId, finalConversation)
-            }
-            launchWithConversationReference(conversationId) {
-                generateSuggestion(conversationId, finalConversation)
+            if (!assistant.storyModeEnabled) {
+                launchWithConversationReference(conversationId) {
+                    generateTitle(conversationId, finalConversation)
+                }
+                launchWithConversationReference(conversationId) {
+                    generateSuggestion(conversationId, finalConversation)
+                }
             }
 
             // 保存 AI 回复到外置记忆库
@@ -1303,6 +1582,7 @@ class ChatService(
                 Log.w(TAG, "Failed to check local v1 daily consolidation condition", e)
             }
         }
+        }
     }
 
     suspend fun updateGeneratedImageCard(
@@ -1340,6 +1620,19 @@ class ChatService(
             val updated = current.copy(messageNodes = updatedNodes, updateAt = Instant.now())
             session?.state?.value = updated
             conversationRepo.updateConversation(updated)
+            if (status == GeneratedImageStatus.SUCCEEDED) {
+                val updatedMessage = updated.messageNodes.asSequence().flatMap { it.messages.asSequence() }
+                    .firstOrNull { it.id == messageId }
+                if (updatedMessage != null) {
+                    appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            memoryImageService?.indexChatMessage(
+                                current.assistantId.toString(), conversationId.toString(), updatedMessage
+                            )
+                        }.onFailure { Log.w(TAG, "Failed to index generated image card", it) }
+                    }
+                }
+            }
             true
         }
     }
@@ -1390,33 +1683,7 @@ class ChatService(
 
     private fun checkInvalidMessages(conversationId: Uuid) {
         val conversation = getConversationFlow(conversationId).value
-        var messagesNodes = conversation.messageNodes
-
-        // 移除无效 tool (未执行且不可恢复的 Tool 消息)
-        messagesNodes = messagesNodes.mapIndexed { _, node ->
-            if (node.currentMessage.isInvalidUnresumableToolMessage()) {
-                node.copy(
-                    messages = node.messages.filter { it.id != node.currentMessage.id },
-                    selectIndex = node.selectIndex - 1
-                )
-            } else {
-                node
-            }
-        }
-
-        // 更新index
-        messagesNodes = messagesNodes.map { node ->
-            if (node.messages.isNotEmpty() && node.selectIndex !in node.messages.indices) {
-                node.copy(selectIndex = 0)
-            } else {
-                node
-            }
-        }
-
-        // 移除无效消息
-        messagesNodes = messagesNodes.filter { it.messages.isNotEmpty() }
-
-        updateConversation(conversationId, conversation.copy(messageNodes = messagesNodes))
+        updateConversation(conversationId, conversation.removeUnresumableToolCalls())
     }
 
     private fun cancelToolByUser(tool: UIMessagePart.Tool): UIMessagePart.Tool {
@@ -1449,7 +1716,14 @@ class ChatService(
             val model = settings.findModelById(settings.titleModelId) ?: return
             val provider = model.findProvider(settings.providers) ?: return
 
-            val providerHandler = providerManager.getProviderByType(provider)
+            val providerHandler = usageRecorder?.wrap(
+                providerManager.getProviderByType(provider),
+                me.rerere.rikkahub.data.ai.UsageTag(
+                    source = me.rerere.rikkahub.data.ai.UsageSource.TITLE,
+                    assistantId = conversation.assistantId,
+                    conversationId = conversationId,
+                ),
+            ) ?: providerManager.getProviderByType(provider)
             val result = providerHandler.generateText(
                 providerSetting = provider,
                 messages = listOf(
@@ -1504,7 +1778,14 @@ class ChatService(
                 )
             }
 
-            val providerHandler = providerManager.getProviderByType(provider)
+            val providerHandler = usageRecorder?.wrap(
+                providerManager.getProviderByType(provider),
+                me.rerere.rikkahub.data.ai.UsageTag(
+                    source = me.rerere.rikkahub.data.ai.UsageSource.SUGGESTION,
+                    assistantId = conversation.assistantId,
+                    conversationId = conversationId,
+                ),
+            ) ?: providerManager.getProviderByType(provider)
             val result = providerHandler.generateText(
                 providerSetting = provider,
                 messages = listOf(
@@ -1542,6 +1823,23 @@ class ChatService(
 
     // ---- 压缩对话历史 ----
 
+    suspend fun omitToolInteractions(conversationId: Uuid, keepRecentGroups: Int) {
+        val session = getOrCreateSession(conversationId)
+        session.messageSendMutex.withLock {
+            session.saveMutex.withLock {
+                check(!session.isGenerating) { "请等待当前生成结束后再省略工具结果" }
+                val conversation = session.state.value
+                val selected = conversation.currentMessages
+                val marked = selected.markToolContextOmitted(keepRecentGroups)
+                val byId = marked.associateBy { it.id }
+                val updated = conversation.copy(messageNodes = conversation.messageNodes.map { node ->
+                    node.copy(messages = node.messages.map { byId[it.id] ?: it })
+                })
+                saveConversation(conversationId, updated)
+            }
+        }
+    }
+
     suspend fun compressConversation(
         conversationId: Uuid,
         conversation: Conversation,
@@ -1556,48 +1854,66 @@ class ChatService(
         val provider = model.findProvider(settings.providers)
             ?: throw IllegalStateException("Provider not found")
 
-        val providerHandler = providerManager.getProviderByType(provider)
+        val providerHandler = usageRecorder?.wrap(
+            providerManager.getProviderByType(provider),
+            me.rerere.rikkahub.data.ai.UsageTag(
+                source = me.rerere.rikkahub.data.ai.UsageSource.COMPRESSION,
+                assistantId = conversation.assistantId,
+                conversationId = conversationId,
+            ),
+        ) ?: providerManager.getProviderByType(provider)
+        val assistant = settings.getAssistantById(conversation.assistantId) ?: settings.getCurrentAssistant()
+        val effectiveSystemPrompt = if (
+            assistant.allowConversationSystemPrompt && !conversation.customSystemPrompt.isNullOrBlank()
+        ) {
+            conversation.customSystemPrompt
+        } else {
+            assistant.systemPrompt
+        }
 
         val maxMessagesPerChunk = 256
         val allMessages = conversation.currentMessages
+
+        // 摘出上次压缩生成的摘要消息, 作为上次摘要注入第一块, 不再混在聊天记录里被重新提炼
+        val (previousSummaries, remainingMessages) = allMessages.extractCompressionSummaries()
 
         // Split messages into those to compress and those to keep
         val messagesToCompress: List<UIMessage>
         val messagesToKeep: List<UIMessage>
 
-        if (keepRecentMessages > 0 && allMessages.size > keepRecentMessages) {
-            messagesToCompress = allMessages.dropLast(keepRecentMessages)
-            messagesToKeep = allMessages.takeLast(keepRecentMessages)
+        if (keepRecentMessages > 0 && remainingMessages.size > keepRecentMessages) {
+            messagesToCompress = remainingMessages.dropLast(keepRecentMessages)
+            messagesToKeep = remainingMessages.takeLast(keepRecentMessages)
         } else if (keepRecentMessages > 0) {
             // Not enough messages to compress while keeping recent ones
             throw IllegalStateException(context.getString(R.string.chat_page_compress_not_enough_messages))
         } else {
-            messagesToCompress = allMessages
+            messagesToCompress = remainingMessages
             messagesToKeep = emptyList()
         }
-
-        fun splitMessages(messages: List<UIMessage>): List<List<UIMessage>> {
-            if (messages.size <= maxMessagesPerChunk) return listOf(messages)
-            val mid = messages.size / 2
-            val left = splitMessages(messages.subList(0, mid))
-            val right = splitMessages(messages.subList(mid, messages.size))
-            return left + right
+        if (messagesToCompress.isEmpty()) {
+            throw IllegalStateException(context.getString(R.string.chat_page_compress_not_enough_messages))
         }
 
-        suspend fun compressMessages(messages: List<UIMessage>): String {
+        val previousSummaryBlock = buildPreviousSummaryBlock(previousSummaries, targetTokens)
+
+        suspend fun compressMessages(messages: List<UIMessage>, includePreviousSummary: Boolean): String {
             val contentToCompress = messages.joinToString("\n\n") { it.summaryAsText() }
-            val prompt = settings.compressPrompt.applyPlaceholders(
-                "content" to contentToCompress,
-                "target_tokens" to targetTokens.toString(),
-                "additional_context" to if (additionalPrompt.isNotBlank()) {
-                    "Additional instructions from user: $additionalPrompt"
-                } else "",
-                "locale" to Locale.getDefault().displayName
+            val prompt = buildCompressPrompt(
+                template = settings.compressPrompt,
+                content = contentToCompress,
+                targetTokens = targetTokens,
+                additionalPrompt = additionalPrompt,
+                locale = Locale.getDefault().displayName,
+                previousSummaryBlock = if (includePreviousSummary) previousSummaryBlock else "",
             )
 
             val result = providerHandler.generateText(
                 providerSetting = provider,
-                messages = listOf(UIMessage.user(prompt)),
+                messages = buildList {
+                    if (effectiveSystemPrompt.isNotBlank()) add(UIMessage.system(effectiveSystemPrompt))
+                    add(UIMessage.user(prompt))
+                },
                 params = TextGenerationParams(
                     model = model,
                 ),
@@ -1608,15 +1924,23 @@ class ChatService(
         }
 
         val compressedSummaries = coroutineScope {
-            splitMessages(messagesToCompress)
-                .map { chunk -> async { compressMessages(chunk) } }
+            splitMessagesForCompression(messagesToCompress, maxMessagesPerChunk)
+                .mapIndexed { index, chunk ->
+                    async { compressMessages(chunk, includePreviousSummary = index == 0) }
+                }
                 .awaitAll()
         }
 
-        // Create new conversation with compressed history as multiple user messages + kept messages
+        // Create new conversation with compressed history as assistant messages + kept messages
         val newMessageNodes = buildList {
             compressedSummaries.forEach { summary ->
-                add(UIMessage.user(summary).toMessageNode())
+                add(
+                    UIMessage(
+                        role = MessageRole.ASSISTANT,
+                        parts = listOf(UIMessagePart.Text(summary)),
+                        annotations = listOf(UIMessageAnnotation.CompressionSummary),
+                    ).toMessageNode()
+                )
             }
             addAll(messagesToKeep.map { it.toMessageNode() })
         }
@@ -1749,6 +2073,43 @@ class ChatService(
         session.state.value = conversation
     }
 
+    fun setConversationWorkspace(conversationId: Uuid, workspaceId: Uuid?, cwd: String?) {
+        val session = getOrCreateSession(conversationId)
+        appScope.launch {
+            try {
+                session.saveMutex.withLock {
+                    val current = session.state.value
+                    if (current.workspaceId == workspaceId && current.workspaceCwd == cwd) return@withLock
+                    check(session.getJob()?.isActive != true) { "请等当前回复结束后再切换工作区。" }
+                    check(current.currentMessages.none { message ->
+                        message.parts.any { part ->
+                            part is UIMessagePart.Tool && part.toolName.startsWith("workspace_") &&
+                                (part.isPending || part.canResumeExecution)
+                        }
+                    }) { "请先处理待审批的工作区操作，再切换工作区或目录。" }
+                    val next = current.copy(workspaceId = workspaceId, workspaceCwd = cwd)
+                    updateConversation(conversationId, next)
+                    try {
+                        if (conversationRepo.existsConversationById(conversationId)) {
+                            conversationRepo.updateWorkspace(conversationId, workspaceId, cwd)
+                        } else if (workspaceId != null || cwd != null) {
+                            conversationRepo.insertConversation(next)
+                        }
+                    } catch (e: Exception) {
+                        updateConversationState(conversationId) {
+                            it.copy(workspaceId = current.workspaceId, workspaceCwd = current.workspaceCwd)
+                        }
+                        throw e
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                addError(e, conversationId, title = "切换工作区失败")
+            }
+        }
+    }
+
     fun updateConversationState(conversationId: Uuid, update: (Conversation) -> Conversation) {
         val current = getConversationFlow(conversationId).value
         updateConversation(conversationId, update(current))
@@ -1796,6 +2157,17 @@ class ChatService(
         val oldFiles = oldConversation.files
         val deletedFiles = oldFiles.filter { file ->
             newFiles.none { it == file }
+        }
+        val survivingMessageIds = newConversation.messageNodes.flatMap { it.messages }.map { it.id.toString() }.toSet()
+        val removedMessageIds = oldConversation.messageNodes.flatMap { it.messages }
+            .map { it.id.toString() }.filterNot { it in survivingMessageIds }.distinct()
+        if (removedMessageIds.isNotEmpty()) {
+            appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                removedMessageIds.forEach { messageId ->
+                    runCatching { memoryImageService?.deleteMessageImages(newConversation.id.toString(), messageId) }
+                        .onFailure { Log.w(TAG, "Failed to delete removed message image index", it) }
+                }
+            }
         }
         if (deletedFiles.isNotEmpty()) {
             filesManager.deleteChatFiles(deletedFiles)
@@ -2172,4 +2544,98 @@ class ChatService(
         }
         return null
     }
+}
+
+/**
+ * 生成完成后，将手账原料（journal_sources 工具返回）替换为占位文本，避免大块 JSON 长期占用上下文 token。
+ * 触发条件：本次生成轮次的 Assistant 消息中成功执行了 journal_write_day。
+ * 替换范围：优先替换本条消息内的 journal_sources；若是跨轮次生成，则倒序回溯替换最近一条未省略的原料。
+ */
+internal fun squashHistoricalJournalSources(conversation: Conversation): Conversation {
+    // 获取本次生成的 Assistant 消息（排除末尾可能生成的独立卡片消息）
+    val targetAssistantMessage = conversation.currentMessages.lastOrNull { message ->
+        message.role == MessageRole.ASSISTANT &&
+            message.parts.none { it is UIMessagePart.Image && it.metadata?.get("generated_image") != null }
+    } ?: conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }
+        ?: return conversation
+
+    // 检查本次助手回复中是否成功执行了 journal_write_day
+    val hasSuccessfulWrite = targetAssistantMessage.getTools().any { isJournalWriteSuccess(it) }
+    if (!hasSuccessfulWrite) return conversation
+
+    // 查找待替换的 toolCallId 集合：
+    // 1. 如果当前助手消息中本身就包含已执行的 journal_sources（同轮次调用），则直接收集当前消息内的所有原料
+    // 2. 如果当前消息中没有，则往前面的历史节点倒序回溯，查找最近一条未被省略的 journal_sources
+    val toolCallIdsToSquash = mutableSetOf<String>()
+
+    val currentSources = targetAssistantMessage.getTools().filter {
+        it.toolName == "journal_sources" && it.isExecuted && !isToolOutputSquashed(it)
+    }
+    if (currentSources.isNotEmpty()) {
+        toolCallIdsToSquash.addAll(currentSources.map { it.toolCallId })
+    } else {
+        // 回溯历史节点查找最近一条
+        val targetNodeIndex = conversation.messageNodes.indexOfLast { node ->
+            node.messages.any { it.id == targetAssistantMessage.id }
+        }
+        val searchNodes = if (targetNodeIndex > 0) {
+            conversation.messageNodes.subList(0, targetNodeIndex)
+        } else {
+            emptyList()
+        }
+        outer@ for (node in searchNodes.asReversed()) {
+            for (message in node.messages.asReversed()) {
+                for (part in message.parts.asReversed()) {
+                    if (part is UIMessagePart.Tool &&
+                        part.toolName == "journal_sources" &&
+                        part.isExecuted &&
+                        !isToolOutputSquashed(part)
+                    ) {
+                        toolCallIdsToSquash.add(part.toolCallId)
+                        break@outer
+                    }
+                }
+            }
+        }
+    }
+
+    if (toolCallIdsToSquash.isEmpty()) return conversation
+
+    val updatedNodes = conversation.messageNodes.map { node ->
+        val hasMatchingTool = node.messages.any { msg ->
+            msg.parts.any { it is UIMessagePart.Tool && it.toolCallId in toolCallIdsToSquash }
+        }
+        if (!hasMatchingTool) return@map node
+
+        val updatedMessages = node.messages.map { msg ->
+            val updatedParts = msg.parts.map { part ->
+                if (part is UIMessagePart.Tool && part.toolCallId in toolCallIdsToSquash) {
+                    part.copy(output = listOf(UIMessagePart.Text("[原料已省略，手账写入成功]")))
+                } else {
+                    part
+                }
+            }
+            if (updatedParts == msg.parts) msg else msg.copy(parts = updatedParts)
+        }
+        node.copy(messages = updatedMessages)
+    }
+
+    return conversation.copy(messageNodes = updatedNodes)
+}
+
+internal fun isJournalWriteSuccess(tool: UIMessagePart.Tool): Boolean {
+    if (tool.toolName != "journal_write_day" || !tool.isExecuted) return false
+    return tool.output.filterIsInstance<UIMessagePart.Text>().any { part ->
+        runCatching {
+            val element = me.rerere.rikkahub.utils.JsonInstant.parseToJsonElement(part.text)
+            (element as? JsonObject)?.get("success")?.jsonPrimitive?.contentOrNull == "true"
+        }.getOrElse {
+            Regex(""""success"\s*:\s*true""").containsMatchIn(part.text)
+        }
+    }
+}
+
+internal fun isToolOutputSquashed(tool: UIMessagePart.Tool): Boolean {
+    val firstText = tool.output.filterIsInstance<UIMessagePart.Text>().firstOrNull()?.text ?: return false
+    return firstText.startsWith("[原料已省略") || firstText.startsWith("[历史工具返回已省略")
 }

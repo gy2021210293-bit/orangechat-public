@@ -12,6 +12,7 @@ import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -38,17 +40,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,12 +61,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.compose.ui.res.stringResource
@@ -73,9 +76,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,34 +99,32 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.highlight.HighlightText
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.BubbleChatQuestion
+import me.rerere.hugeicons.stroke.Tools
 import me.rerere.hugeicons.stroke.Cancel01
-import me.rerere.hugeicons.stroke.Clipboard
-import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.Delete01
-import me.rerere.hugeicons.stroke.Eraser
-import me.rerere.hugeicons.stroke.FileAdd
-import me.rerere.hugeicons.stroke.FileEdit
 import me.rerere.hugeicons.stroke.FileView
-import me.rerere.hugeicons.stroke.GlobalSearch
-import me.rerere.hugeicons.stroke.MagicWand01
-import me.rerere.hugeicons.stroke.QuillWrite01
+import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Refresh01
-import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Tick01
-import me.rerere.hugeicons.stroke.Time02
+import coil3.compose.AsyncImage
 import me.rerere.hugeicons.stroke.FileDownload
+import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Pause
 import me.rerere.hugeicons.stroke.Play
-import me.rerere.hugeicons.stroke.Tools
-import me.rerere.hugeicons.stroke.VolumeHigh
-import me.rerere.hugeicons.stroke.Zip02
 import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.ai.tools.ASK_USER_BACKGROUND_STATUS
+import me.rerere.rikkahub.data.ai.tools.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.ToolNaming
+import me.rerere.rikkahub.data.ai.tools.WORKSPACE_DELEGATE
 import me.rerere.rikkahub.data.ai.tools.WriteFilesCache
+import me.rerere.rikkahub.data.music.MusicPlaybackState
+import me.rerere.rikkahub.data.music.MusicSessionManager
+import me.rerere.rikkahub.data.music.NeteaseMusicClient
+import me.rerere.rikkahub.data.music.NeteaseSong
+import me.rerere.rikkahub.data.music.PlayState
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.ui.components.richtext.DiffAddedColor
 import me.rerere.rikkahub.ui.components.richtext.DiffRemovedColor
@@ -138,12 +141,18 @@ import me.rerere.rikkahub.ui.components.ui.FormItem
 import me.rerere.rikkahub.ui.context.LocalTTSState
 import me.rerere.rikkahub.ui.hooks.CustomTtsState
 import me.rerere.rikkahub.ui.modifier.shimmer
+import me.rerere.rikkahub.ui.theme.chatUiTokens
 import me.rerere.tts.model.PlaybackStatus
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.rikkahub.utils.openUrl
 import org.koin.compose.koinInject
+import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.ui.theme.ChatFrostedAlertDialog
+import me.rerere.rikkahub.ui.theme.ChatFrostedBottomSheet
+import me.rerere.rikkahub.ui.theme.ChatFrostedCardSurface
+import me.rerere.rikkahub.ui.theme.ChatToolCardSurface
 
 private object ToolNames {
     const val MEMORY = "memory_tool"
@@ -152,12 +161,13 @@ private object ToolNames {
     const val GET_TIME_INFO = "get_time_info"
     const val CLIPBOARD = "clipboard_tool"
     const val TTS = "text_to_speech"
-    const val ASK_USER = "ask_user"
     const val USE_SKILL = "use_skill"
     const val WRITE_FILES = "write_files"
     const val ZIP_FILES = "zip_files"  // backward compat
     // 工作区 (rootfs) 工具: 走 WorkspaceRepository, 与上面的 WRITE_FILES/ZIP_FILES 完全独立
     const val WORKSPACE_READ_FILE = "workspace_read_file"
+    const val WORKSPACE_LIST_FILES = "workspace_list_files"
+    const val WORKSPACE_SEARCH_FILES = "workspace_search_files"
     const val WORKSPACE_WRITE_FILE = "workspace_write_file"
     const val WORKSPACE_EDIT_FILE = "workspace_edit_file"
     const val WORKSPACE_SHELL = "workspace_shell"
@@ -167,33 +177,6 @@ private object MemoryActions {
     const val CREATE = "create"
     const val EDIT = "edit"
     const val DELETE = "delete"
-}
-
-private object ClipboardActions {
-    const val READ = "read"
-    const val WRITE = "write"
-}
-
-private fun getToolIcon(toolName: String, action: String?) = when (toolName) {
-    ToolNames.MEMORY -> when (action) {
-        MemoryActions.CREATE, MemoryActions.EDIT -> HugeIcons.QuillWrite01
-        MemoryActions.DELETE -> HugeIcons.Eraser
-        else -> HugeIcons.QuillWrite01
-    }
-
-    ToolNames.SEARCH_WEB -> HugeIcons.Search01
-    ToolNames.SCRAPE_WEB -> HugeIcons.GlobalSearch
-    ToolNames.GET_TIME_INFO -> HugeIcons.Time02
-    ToolNames.CLIPBOARD -> HugeIcons.Clipboard
-    ToolNames.TTS -> HugeIcons.VolumeHigh
-    ToolNames.ASK_USER -> HugeIcons.BubbleChatQuestion
-    ToolNames.USE_SKILL -> HugeIcons.MagicWand01
-    ToolNames.ZIP_FILES, ToolNames.WRITE_FILES -> HugeIcons.Zip02
-    ToolNames.WORKSPACE_READ_FILE -> HugeIcons.FileView
-    ToolNames.WORKSPACE_WRITE_FILE -> HugeIcons.FileAdd
-    ToolNames.WORKSPACE_EDIT_FILE -> HugeIcons.FileEdit
-    ToolNames.WORKSPACE_SHELL -> HugeIcons.ComputerTerminal01
-    else -> HugeIcons.Tools
 }
 
 private fun JsonElement?.getStringContent(key: String): String? =
@@ -207,11 +190,15 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
 ) {
-    val isAskUser = tool.toolName == ToolNames.ASK_USER
+    val isAskUser = tool.toolName == ASK_USER_TOOL_NAME
     val context = LocalContext.current
 
     if (isAskUser) {
         AskUserToolStep(tool = tool, loading = loading, onToolAnswer = onToolAnswer)
+        return
+    }
+    if (tool.toolName == WORKSPACE_DELEGATE) {
+        WorkspaceDelegateToolStep(tool = tool, loading = loading, onToolApproval = onToolApproval)
         return
     }
     var showResult by remember { mutableStateOf(false) }
@@ -238,10 +225,11 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     val isPreparedMusic = musicStatus == "ready"
     val isNeedsChoiceMusic = musicStatus == "needs_choice"
     val isMusicError = musicStatus == "error"
-    val musicSessionManager = remember(context) { runCatching { org.koin.java.KoinJavaComponent.get<me.rerere.rikkahub.data.music.MusicSessionManager>(me.rerere.rikkahub.data.music.MusicSessionManager::class.java) }.getOrNull() }
+    val musicSessionManager = remember(context) { runCatching { org.koin.java.KoinJavaComponent.get<MusicSessionManager>(MusicSessionManager::class.java) }.getOrNull() }
+    val playbackState = musicSessionManager?.state?.collectAsState()?.value
     var startingMusic by remember(content) { mutableStateOf(false) }
     var musicPlayError by remember(content) { mutableStateOf<String?>(null) }
-    val neteaseMusicClient = remember(context) { me.rerere.rikkahub.data.music.NeteaseMusicClient(context.applicationContext) }
+    val neteaseMusicClient = remember(context) { NeteaseMusicClient(context.applicationContext) }
     DisposableEffect(content) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -257,84 +245,6 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         onDispose { LocalBroadcastManager.getInstance(context).unregisterReceiver(receiver) }
     }
 
-    val title = when (tool.toolName) {
-        ToolNames.MEMORY -> when (memoryAction) {
-            MemoryActions.CREATE -> stringResource(R.string.chat_message_tool_create_memory)
-            MemoryActions.EDIT -> stringResource(R.string.chat_message_tool_edit_memory)
-            MemoryActions.DELETE -> stringResource(R.string.chat_message_tool_delete_memory)
-            else -> stringResource(R.string.chat_message_tool_call_generic, ToolNaming.toDisplayName(tool.toolName))
-        }
-
-        ToolNames.SEARCH_WEB -> stringResource(
-            R.string.chat_message_tool_search_web,
-            arguments.getStringContent("query") ?: ""
-        )
-
-        ToolNames.SCRAPE_WEB -> stringResource(R.string.chat_message_tool_scrape_web)
-        ToolNames.GET_TIME_INFO -> stringResource(R.string.chat_message_tool_get_time)
-        ToolNames.CLIPBOARD -> when (memoryAction) {
-            ClipboardActions.READ -> stringResource(R.string.chat_message_tool_clipboard_read)
-            ClipboardActions.WRITE -> stringResource(R.string.chat_message_tool_clipboard_write)
-            else -> stringResource(R.string.chat_message_tool_call_generic, ToolNaming.toDisplayName(tool.toolName))
-        }
-
-        ToolNames.TTS -> {
-            val preview = arguments.getStringContent("text")?.let { text ->
-                if (text.length > 24) text.take(24) + "…" else text
-            } ?: ""
-            "Speaking: $preview"
-        }
-
-        ToolNames.USE_SKILL -> {
-            val skillName = arguments.getStringContent("name") ?: ""
-            val path = arguments.getStringContent("path")
-            if (path != null) "Skill: $skillName / $path" else "Skill: $skillName"
-        }
-
-        ToolNames.ZIP_FILES, ToolNames.WRITE_FILES -> {
-            val zipName = arguments.getStringContent("zip_name") ?: ""
-            val fileCount = arguments.jsonObject.get("files")?.jsonArray?.size ?: 0
-            val editCount = arguments.jsonObject.get("edits")?.jsonArray?.size ?: 0
-            val isEdit = arguments.getStringContent("base_files") == "previous" && editCount > 0
-            when {
-                isEdit && zipName.isNotBlank() -> "✏️ $zipName ($editCount edits)"
-                zipName.isNotBlank() -> "📦 $zipName"
-                else -> "💾 ${fileCount} files"
-            }
-        }
-
-        ToolNames.WORKSPACE_READ_FILE -> {
-            val path = arguments.getStringContent("path")
-            if (path != null) stringResource(R.string.tool_ui_read_file, path)
-            else stringResource(R.string.tool_ui_read_file_default)
-        }
-
-        ToolNames.WORKSPACE_WRITE_FILE -> {
-            val path = arguments.getStringContent("path")
-            if (path != null) stringResource(R.string.tool_ui_write_file, path)
-            else stringResource(R.string.tool_ui_write_file_default)
-        }
-
-        ToolNames.WORKSPACE_EDIT_FILE -> {
-            val path = arguments.getStringContent("path")
-            if (path != null) stringResource(R.string.tool_ui_edit_file, path)
-            else stringResource(R.string.tool_ui_edit_file_default)
-        }
-
-        ToolNames.WORKSPACE_SHELL -> {
-            val command = arguments.getStringContent("command")
-            if (command.isNullOrBlank()) {
-                stringResource(R.string.tool_ui_shell_default)
-            } else {
-                val preview = command.replace("\n", " ").trim()
-                val truncated = if (preview.length > 40) preview.take(40) + "…" else preview
-                stringResource(R.string.tool_ui_shell, truncated)
-            }
-        }
-
-        else -> stringResource(R.string.chat_message_tool_call_generic, ToolNaming.toDisplayName(tool.toolName))
-    }
-
     // 判断是否有额外内容需要显示
     val hasExtraContent = when (tool.toolName) {
         ToolNames.MEMORY -> memoryAction in listOf(MemoryActions.CREATE, MemoryActions.EDIT) &&
@@ -347,6 +257,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         ToolNames.TTS -> arguments.getStringContent("text") != null
         ToolNames.ZIP_FILES, ToolNames.WRITE_FILES -> tool.isExecuted && content != null
         ToolNames.WORKSPACE_READ_FILE -> content.getStringContent("text") != null
+        ToolNames.WORKSPACE_LIST_FILES -> content?.jsonObjectOrNull?.get("entries") != null
+        ToolNames.WORKSPACE_SEARCH_FILES -> content?.jsonObjectOrNull?.get("matches") != null
         ToolNames.WORKSPACE_WRITE_FILE -> arguments.getStringContent("text") != null
         ToolNames.WORKSPACE_EDIT_FILE -> workspaceEditDiffOf(tool) != null
         ToolNames.WORKSPACE_SHELL -> content != null
@@ -364,17 +276,17 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 )
             } else {
                 Icon(
-                    imageVector = getToolIcon(tool.toolName, memoryAction),
+                    imageVector = HugeIcons.Tools,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = LocalContentColor.current.copy(alpha = 0.7f)
+                    modifier = Modifier.size(12.dp),
+                    tint = MaterialTheme.colorScheme.secondary,
                 )
             }
         },
         label = {
             Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
+                text = tool.toolName,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.shimmer(isLoading = loading),
                 maxLines = 2,
@@ -482,149 +394,67 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                         )
                     }
                     if (isPreparedMusic && content != null) {
-                        val song = content.jsonObject["song"]?.jsonObject
-                        val songId = song?.get("id")?.jsonPrimitiveOrNull?.contentOrNull?.toLongOrNull()
-                        if (song != null && songId != null) {
-                            val neteaseSong = me.rerere.rikkahub.data.music.NeteaseSong(
-                                id = songId,
-                                name = song["name"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty(),
-                                artists = song["artists"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty(),
-                                album = song["album"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty(),
-                                coverUrl = song["cover_url"]?.jsonPrimitiveOrNull?.contentOrNull
-                                    ?: song["cover"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty(),
-                            )
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = neteaseSong.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-                                    Text(
-                                        text = listOfNotNull(
-                                            neteaseSong.artists.takeIf { it.isNotBlank() },
-                                            neteaseSong.album.takeIf { it.isNotBlank() },
-                                        ).joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                    FilledTonalButton(
-                                        enabled = !startingMusic,
-                                        onClick = {
-                                            scope.launch {
-                                                startingMusic = true
-                                                musicPlayError = null
-                                                try {
-                                                    if (musicSessionManager != null) {
-                                                        musicSessionManager.playDirect(neteaseSong, actor = "companion")
-                                                    } else {
-                                                        val audioUrl = neteaseMusicClient.getPlayableUrl(songId)
-                                                        me.rerere.rikkahub.plugin.webview.MusicPlayerService.playUri(
-                                                            context,
-                                                            audioUrl,
-                                                            neteaseSong.name,
-                                                            neteaseSong.artists,
-                                                        )
-                                                    }
-                                                } catch (error: Exception) {
-                                                    musicPlayError = error.message ?: "播放失败"
-                                                } finally {
-                                                    startingMusic = false
-                                                }
-                                            }
-                                        },
-                                    ) {
-                                        Text(if (startingMusic) "正在准备…" else "开始播放")
+                        val neteaseSong = content.jsonObject["song"]?.jsonObject?.let(::parseNeteaseSong)
+                        if (neteaseSong != null) {
+                            NeteasePreparedSongCard(
+                                song = neteaseSong,
+                                playbackState = playbackState,
+                                isLoading = startingMusic,
+                                errorMessage = musicPlayError,
+                                onPlayClick = {
+                                    scope.launch {
+                                        startingMusic = true
+                                        musicPlayError = null
+                                        try {
+                                            triggerNeteaseSongPlayback(
+                                                context = context,
+                                                song = neteaseSong,
+                                                actor = "companion",
+                                                playbackState = playbackState,
+                                                musicSessionManager = musicSessionManager,
+                                                neteaseMusicClient = neteaseMusicClient,
+                                            )
+                                        } catch (error: Exception) {
+                                            musicPlayError = error.message ?: "播放失败"
+                                        } finally {
+                                            startingMusic = false
+                                        }
                                     }
-                                    musicPlayError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                                }
-                            }
+                                },
+                            )
                         }
                     }
                     if (isNeedsChoiceMusic && content != null) {
-                        val candidates = content.jsonObject["candidates"]?.jsonArray.orEmpty()
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "找到多个版本，请选择播放：",
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                candidates.forEach { element ->
-                                    val candidate = element.jsonObject
-                                    val candidateId = candidate["id"]?.jsonPrimitiveOrNull?.contentOrNull?.toLongOrNull() ?: 0L
-                                    val candidateSong = me.rerere.rikkahub.data.music.NeteaseSong(
-                                        id = candidateId,
-                                        name = candidate["name"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty(),
-                                        artists = candidate["artists"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty(),
-                                        album = candidate["album"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty(),
-                                        coverUrl = candidate["cover_url"]?.jsonPrimitiveOrNull?.contentOrNull
-                                            ?: candidate["cover"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty(),
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                            Text(
-                                                text = candidateSong.name,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                        val candidates = content.jsonObject["candidates"]?.jsonArray
+                            .orEmpty()
+                            .mapNotNull { runCatching { parseNeteaseSong(it.jsonObject) }.getOrNull() }
+                        if (candidates.isNotEmpty()) {
+                            NeteaseCandidatesCard(
+                                candidates = candidates,
+                                playbackState = playbackState,
+                                isLoading = startingMusic,
+                                errorMessage = musicPlayError,
+                                onSelectSong = { candidateSong ->
+                                    scope.launch {
+                                        startingMusic = true
+                                        musicPlayError = null
+                                        try {
+                                            triggerNeteaseSongPlayback(
+                                                context = context,
+                                                song = candidateSong,
+                                                actor = "user",
+                                                playbackState = playbackState,
+                                                musicSessionManager = musicSessionManager,
+                                                neteaseMusicClient = neteaseMusicClient,
                                             )
-                                            Text(
-                                                text = listOfNotNull(
-                                                    candidateSong.artists.takeIf { it.isNotBlank() },
-                                                    candidateSong.album.takeIf { it.isNotBlank() },
-                                                ).joinToString(" · "),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        FilledTonalButton(
-                                            enabled = !startingMusic,
-                                            onClick = {
-                                                scope.launch {
-                                                    startingMusic = true
-                                                    musicPlayError = null
-                                                    try {
-                                                        if (musicSessionManager != null) {
-                                                            musicSessionManager.playDirect(candidateSong, actor = "user")
-                                                        } else {
-                                                            val audioUrl = neteaseMusicClient.getPlayableUrl(candidateSong.id)
-                                                            me.rerere.rikkahub.plugin.webview.MusicPlayerService.playUri(
-                                                                context,
-                                                                audioUrl,
-                                                                candidateSong.name,
-                                                                candidateSong.artists,
-                                                            )
-                                                        }
-                                                    } catch (e: Exception) {
-                                                        musicPlayError = e.message ?: "播放失败"
-                                                    } finally {
-                                                        startingMusic = false
-                                                    }
-                                                }
-                                            },
-                                        ) {
-                                            Text("播放")
+                                        } catch (e: Exception) {
+                                            musicPlayError = e.message ?: "播放失败"
+                                        } finally {
+                                            startingMusic = false
                                         }
                                     }
-                                }
-                                musicPlayError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                            }
+                                },
+                            )
                         }
                     }
                     if (isMusicError && content != null) {
@@ -746,6 +576,24 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                             )
                         }
                     }
+                    if (tool.toolName == ToolNames.WORKSPACE_LIST_FILES && content != null) {
+                        val entries = content.jsonObjectOrNull?.get("entries")?.jsonArray.orEmpty()
+                        val truncated = content.jsonObjectOrNull?.get("truncated")?.jsonPrimitiveOrNull?.booleanOrNull == true
+                        Text(
+                            text = if (truncated) "共 ${entries.size}+ 项" else "共 ${entries.size} 项",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        )
+                    }
+                    if (tool.toolName == ToolNames.WORKSPACE_SEARCH_FILES && content != null) {
+                        val matches = content.jsonObjectOrNull?.get("matches")?.jsonArray.orEmpty()
+                        val truncated = content.jsonObjectOrNull?.get("truncated")?.jsonPrimitiveOrNull?.booleanOrNull == true
+                        Text(
+                            text = if (truncated) "找到 ${matches.size}+ 处匹配" else "找到 ${matches.size} 处匹配",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        )
+                    }
                     if (tool.toolName == ToolNames.WORKSPACE_WRITE_FILE) {
                         val text = arguments.getStringContent("text")
                         if (text != null) {
@@ -866,7 +714,8 @@ private fun ToolCallPreviewSheet(
         memoryAction in listOf(MemoryActions.CREATE, MemoryActions.EDIT)
     val memoryId = (content as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.intOrNull
 
-    ModalBottomSheet(
+    ChatFrostedBottomSheet(
+        useFullCrystalSurface = true,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         onDismissRequest = onDismissRequest,
         content = {
@@ -910,6 +759,14 @@ private fun ToolCallPreviewSheet(
                     code = content.getStringContent("text"),
                 )
 
+                toolName == ToolNames.WORKSPACE_LIST_FILES -> WorkspaceListFilesPreview(
+                    content = content,
+                )
+
+                toolName == ToolNames.WORKSPACE_SEARCH_FILES -> WorkspaceSearchFilesPreview(
+                    content = content,
+                )
+
                 toolName == ToolNames.WORKSPACE_SHELL -> WorkspaceShellPreview(
                     arguments = arguments,
                     content = content,
@@ -928,6 +785,96 @@ private fun ToolCallPreviewSheet(
             }
         },
     )
+}
+
+@Composable
+private fun WorkspaceListFilesPreview(content: JsonElement) {
+    val path = content.getStringContent("path") ?: "/workspace"
+    val entries = content.jsonObjectOrNull?.get("entries")?.jsonArray.orEmpty()
+    val truncated = content.jsonObjectOrNull?.get("truncated")?.jsonPrimitiveOrNull?.booleanOrNull == true
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxHeight(0.8f)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item {
+            Text(
+                text = if (truncated) "$path (${entries.size}+ 项)" else "$path (${entries.size} 项)",
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        items(entries) { entry ->
+            val obj = entry.jsonObjectOrNull ?: return@items
+            val entryPath = obj["path"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty()
+            val isDir = obj["type"]?.jsonPrimitiveOrNull?.contentOrNull == "dir"
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = if (isDir) HugeIcons.Folder01 else HugeIcons.FileView,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.secondary,
+                )
+                Text(
+                    text = entryPath,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceSearchFilesPreview(content: JsonElement) {
+    val query = content.getStringContent("query").orEmpty()
+    val matches = content.jsonObjectOrNull?.get("matches")?.jsonArray.orEmpty()
+    val truncated = content.jsonObjectOrNull?.get("truncated")?.jsonPrimitiveOrNull?.booleanOrNull == true
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxHeight(0.8f)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            Text(
+                text = if (truncated) "搜索 \"$query\" (${matches.size}+ 处)" else "搜索 \"$query\" (${matches.size} 处)",
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        items(matches) { item ->
+            val obj = item.jsonObjectOrNull ?: return@items
+            val filePath = obj["path"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty()
+            val lineNum = obj["line"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
+            val text = obj["text"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty()
+            ChatToolCardSurface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "$filePath:$lineNum",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1167,6 +1114,17 @@ private fun ChainOfThoughtScope.AskUserToolStep(
     val isPending = tool.approvalState is ToolApprovalState.Pending
     val isAnswered = tool.approvalState is ToolApprovalState.Answered
     val arguments = tool.inputAsJson()
+    val backgroundReason = remember(tool.output, tool.approvalState) {
+        val result = tool.output.filterIsInstance<UIMessagePart.Text>().firstOrNull()?.text
+            ?.let { runCatching { JsonInstant.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+        when {
+            result?.get("status") == JsonPrimitive(ASK_USER_BACKGROUND_STATUS) ->
+                (result["reason"] as? JsonPrimitive)?.contentOrNull
+            (tool.approvalState as? ToolApprovalState.Denied)?.reason == "Proactive mode: requires approval" ->
+                "当前后台运行无法显示答题卡。"
+            else -> null
+        }
+    }
 
     // Parse questions from arguments
     val questions = remember(arguments) {
@@ -1188,8 +1146,6 @@ private fun ChainOfThoughtScope.AskUserToolStep(
     // Track selected options for multi questions
     val multiAnswers = remember { mutableStateMapOf<String, Set<String>>() }
 
-    val firstQuestion = questions.firstOrNull()?.question ?: "..."
-
     var expanded by remember { mutableStateOf(true) }
 
     ControlledChainOfThoughtStep(
@@ -1200,20 +1156,17 @@ private fun ChainOfThoughtScope.AskUserToolStep(
                 DotLoading(size = 10.dp)
             } else {
                 Icon(
-                    imageVector = HugeIcons.BubbleChatQuestion,
+                    imageVector = HugeIcons.Tools,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = LocalContentColor.current.copy(alpha = 0.7f)
+                    modifier = Modifier.size(12.dp),
+                    tint = MaterialTheme.colorScheme.secondary,
                 )
             }
         },
         label = {
             Text(
-                text = if (questions.size <= 1) firstQuestion else stringResource(
-                    R.string.chat_message_tool_ask_questions,
-                    questions.size
-                ),
-                style = MaterialTheme.typography.titleSmall,
+                text = tool.toolName,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.shimmer(isLoading = loading),
                 maxLines = 2,
@@ -1225,6 +1178,13 @@ private fun ChainOfThoughtScope.AskUserToolStep(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                if (backgroundReason != null) {
+                    Text(
+                        text = backgroundReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 questions.forEach { q ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
@@ -1392,91 +1352,101 @@ private fun TtsVoiceBar(
     val ttsState = LocalTTSState.current
     val playbackState by ttsState.playbackState.collectAsState()
     val isSpeaking by ttsState.isSpeaking.collectAsState()
+    val tokens = MaterialTheme.chatUiTokens
 
     val progress = if (playbackState.durationMs > 0) {
-        playbackState.positionMs.toFloat() / playbackState.durationMs
+        (playbackState.positionMs.toFloat() / playbackState.durationMs).coerceIn(0f, 1f)
     } else 0f
 
     val waveformBars = remember(text) {
         val rnd = java.util.Random(text.hashCode().toLong())
-        List(24) { 0.2f + rnd.nextFloat() * 0.8f }
+        List(28) { 0.22f + rnd.nextFloat() * 0.78f }
     }
 
-    val activeColor = MaterialTheme.colorScheme.primary
-    val inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+    val activeColor = tokens.accentHighlight
+    val inactiveColor = tokens.waveInactive
+    var transcriptExpanded by remember(text) { mutableStateOf(false) }
 
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f))
-            .padding(horizontal = 3.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    ChatToolCardSurface(
+        shape = RoundedCornerShape(14.dp),
+        color = tokens.cardInnerSurface,
+        border = BorderStroke(0.5.dp, tokens.hairlineDivider),
     ) {
-        // Play / Pause button
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary)
-                .clickable {
-                    when (playbackState.status) {
-                        PlaybackStatus.Playing -> ttsState.pause()
-                        else -> if (isSpeaking) ttsState.resume() else onReplay()
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            when (playbackState.status) {
+                                PlaybackStatus.Playing -> ttsState.pause()
+                                else -> if (isSpeaking) ttsState.resume() else onReplay()
+                            }
+                        },
+                    shape = CircleShape,
+                    color = tokens.accentButtonBg,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (playbackState.status == PlaybackStatus.Playing) HugeIcons.Pause else HugeIcons.Play,
+                            contentDescription = null,
+                            tint = tokens.accentButtonFg,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (playbackState.status == PlaybackStatus.Playing) HugeIcons.Pause else HugeIcons.Play,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(12.dp)
+                }
+
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(18.dp)
+                ) {
+                    val barCount = waveformBars.size
+                    val barWidth = 2.dp.toPx()
+                    val gap = ((size.width - barWidth * barCount) / (barCount - 1).coerceAtLeast(1)).coerceAtLeast(1f)
+                    val playedBarCount = (progress * barCount).toInt()
+
+                    waveformBars.forEachIndexed { index, barRatio ->
+                        val barHeight = size.height * barRatio.coerceIn(0.22f, 1f)
+                        val x = index * (barWidth + gap)
+                        val y = (size.height - barHeight) / 2f
+                        drawRoundRect(
+                            color = if (index < playedBarCount) activeColor else inactiveColor,
+                            topLeft = androidx.compose.ui.geometry.Offset(x, y),
+                            size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f, barWidth / 2f)
+                        )
+                    }
+                }
+
+                val remainingSec = if (isSpeaking && playbackState.durationMs > 0) {
+                    ((playbackState.durationMs - playbackState.positionMs) / 1000).toInt().coerceAtLeast(0)
+                } else {
+                    (text.length / 5).coerceAtLeast(1)
+                }
+                Text(
+                    text = String.format(java.util.Locale.US, "%d:%02d", remainingSec / 60, remainingSec % 60),
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = tokens.subtleAction,
+                    textAlign = TextAlign.End
+                )
+                if (text.isNotBlank()) {
+                    VoiceTranscriptToggleButton(
+                        expanded = transcriptExpanded,
+                        onClick = { transcriptExpanded = !transcriptExpanded },
+                    )
+                }
+            }
+            VoiceTranscriptSection(
+                transcript = text,
+                expanded = transcriptExpanded,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-
-        Spacer(modifier = Modifier.width(4.dp))
-
-        // Waveform
-        Canvas(
-            modifier = Modifier
-                .weight(1f)
-                .height(18.dp)
-        ) {
-            val barCount = waveformBars.size
-            val totalWidth = size.width
-            val barWidth = 2f
-            val gap = (totalWidth - barWidth * barCount) / (barCount - 1).coerceAtLeast(1)
-            val playedBarCount = (progress * barCount).toInt()
-
-            waveformBars.forEachIndexed { index, barRatio ->
-                val barHeight = size.height * barRatio.coerceIn(0.2f, 1f)
-                val x = index * (barWidth + gap)
-                val y = (size.height - barHeight) / 2f
-                drawRoundRect(
-                    color = if (index < playedBarCount) activeColor else inactiveColor,
-                    topLeft = androidx.compose.ui.geometry.Offset(x, y),
-                    size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(1f, 1f)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.width(4.dp))
-
-        // Duration
-        val remainingSec = if (isSpeaking && playbackState.durationMs > 0) {
-            ((playbackState.durationMs - playbackState.positionMs) / 1000).toInt().coerceAtLeast(0)
-        } else {
-            text.length / 5
-        }
-        Text(
-            text = String.format("%d:%02d", remainingSec / 60, remainingSec % 60),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            fontSize = 10.sp,
-            modifier = Modifier.width(28.dp),
-            textAlign = TextAlign.End
-        )
     }
 }
 
@@ -1487,7 +1457,7 @@ private fun ToolDenyReasonDialog(
 ) {
     var reason by remember { mutableStateOf("") }
 
-    AlertDialog(
+    ChatFrostedAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(stringResource(R.string.chat_message_tool_deny_dialog_title))
@@ -1529,11 +1499,11 @@ private const val WORKSPACE_SHELL_SUMMARY_MAX_LINES = 8
  * workspace_edit_file 执行后会把 unified diff 放在输出 Text part 的
  * metadata["diff"] 里 (见 WorkspaceTools.kt), 不会随工具结果发给 API。
  */
-private fun workspaceEditDiffOf(tool: UIMessagePart.Tool): String? =
+internal fun workspaceEditDiffOf(tool: UIMessagePart.Tool): String? =
     tool.output.firstOrNull()?.metadata?.get("diff")?.jsonPrimitiveOrNull?.contentOrNull
 
 /** 由文件扩展名推断语法高亮语言 */
-private fun languageOf(path: String?): String = when (
+internal fun languageOf(path: String?): String = when (
     path?.substringAfterLast('.', "")?.lowercase().orEmpty()
 ) {
     "kt", "kts" -> "kotlin"
@@ -1689,6 +1659,10 @@ private fun WorkspaceShellSummary(
     loading: Boolean,
 ) {
     if (content == null) return
+    content.getStringContent("task_id")?.let { task ->
+        Text("后台任务 $task", style = MaterialTheme.typography.labelSmall)
+        return
+    }
     val combined = remember(content) {
         listOf(content.getStringContent("stdout"), content.getStringContent("stderr"))
             .filterNot { it.isNullOrBlank() }
@@ -1747,13 +1721,21 @@ private fun WorkspaceShellPreview(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
-            WorkspaceShellExitStatus(content, MaterialTheme.typography.labelMedium)
+            if (content.getStringContent("task_id") == null) {
+                WorkspaceShellExitStatus(content, MaterialTheme.typography.labelMedium)
+            }
         }
         HighlightCodeBlock(
             code = if (cwd.isNullOrBlank()) command else "# cwd: $cwd\n$command",
             language = "bash",
             modifier = Modifier.fillMaxWidth(),
         )
+        content.getStringContent("task_id")?.let { task ->
+            Text("后台任务 $task", style = MaterialTheme.typography.labelMedium)
+            content.getStringContent("workspace_id")?.let { workspace ->
+                WorkspaceBackgroundDetails(workspace, task)
+            }
+        }
         if (stdout.isNotEmpty()) {
             Text(text = "stdout", style = MaterialTheme.typography.labelMedium)
             HighlightCodeBlock(
@@ -1779,7 +1761,64 @@ private fun WorkspaceShellPreview(
 
 /** Shell 退出状态文本: exit code 为 0 显示绿色, 超时或非零显示错误色 */
 @Composable
-private fun WorkspaceShellExitStatus(content: JsonElement, style: TextStyle) {
+internal fun WorkspaceBackgroundDetails(workspaceId: String, taskId: String) {
+    val repository: WorkspaceRepository = koinInject()
+    val scope = rememberCoroutineScope()
+    var offset by remember(taskId) { mutableStateOf(0L) }
+    var refresh by remember(taskId) { mutableStateOf(0) }
+    var stopping by remember(taskId) { mutableStateOf(false) }
+    var stopError by remember(taskId) { mutableStateOf<String?>(null) }
+    val log by produceState<Result<Pair<ByteArray, Int?>>?>(null, workspaceId, taskId, offset, refresh) {
+        value = try {
+            Result.success(repository.backgroundOutput(workspaceId, taskId, offset))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+    val current = log
+    val result = current?.getOrNull()
+    Text(when {
+        current == null -> "读取任务中…"
+        result == null -> current.exceptionOrNull()?.message ?: "任务不可用"
+        result.second == null -> "后台运行中"
+        else -> "任务已结束 · 退出码 ${result.second}"
+    })
+    if (result != null && result.first.isNotEmpty()) {
+        HighlightCodeBlock(code = result.first.decodeToString(), language = "plaintext", modifier = Modifier.fillMaxWidth())
+    }
+    stopError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { refresh++ }) { Text("刷新") }
+        TextButton(
+            enabled = result != null && result.first.size == 16_384,
+            onClick = { offset += result?.first?.size ?: 0 },
+        ) { Text("下一段") }
+        TextButton(
+            enabled = result != null && result.second == null && !stopping,
+            onClick = {
+                stopping = true
+                stopError = null
+                scope.launch {
+                    try {
+                        repository.stopBackground(workspaceId, taskId)
+                        refresh++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        stopError = e.message ?: "停止任务失败"
+                    } finally {
+                        stopping = false
+                    }
+                }
+            },
+        ) { Text("停止任务") }
+    }
+}
+
+@Composable
+internal fun WorkspaceShellExitStatus(content: JsonElement, style: TextStyle) {
     val exitCode = content.jsonObjectOrNull?.get("exitCode")?.jsonPrimitiveOrNull?.intOrNull
     val timedOut = content.jsonObjectOrNull?.get("timedOut")?.jsonPrimitiveOrNull?.booleanOrNull ?: false
     val ok = !timedOut && exitCode == 0
@@ -1791,4 +1830,343 @@ private fun WorkspaceShellExitStatus(content: JsonElement, style: TextStyle) {
         style = style,
         color = if (ok) DiffAddedColor else MaterialTheme.colorScheme.error,
     )
+}
+
+private fun parseNeteaseSong(song: JsonObject): NeteaseSong? {
+    val id = song["id"]?.jsonPrimitiveOrNull?.contentOrNull?.toLongOrNull() ?: return null
+    return NeteaseSong(
+        id = id,
+        name = song["name"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty(),
+        artists = song["artists"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty(),
+        album = song["album"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty(),
+        coverUrl = song["cover_url"]?.jsonPrimitiveOrNull?.contentOrNull
+            ?: song["cover"]?.jsonPrimitiveOrNull?.contentOrNull.orEmpty(),
+    )
+}
+
+private fun NeteaseSong.subtitleText(): String = listOfNotNull(
+    artists.takeIf { it.isNotBlank() },
+    album.takeIf { it.isNotBlank() },
+).joinToString(" · ")
+
+private suspend fun triggerNeteaseSongPlayback(
+    context: Context,
+    song: NeteaseSong,
+    actor: String,
+    playbackState: MusicPlaybackState?,
+    musicSessionManager: MusicSessionManager?,
+    neteaseMusicClient: NeteaseMusicClient,
+) {
+    if (musicSessionManager != null) {
+        val isCurrent = playbackState?.currentSong?.id == song.id
+        when {
+            isCurrent && (playbackState.playState == PlayState.PLAYING || playbackState.playState == PlayState.BUFFERING) ->
+                musicSessionManager.pause()
+            isCurrent && playbackState.playState == PlayState.PAUSED ->
+                musicSessionManager.resume()
+            else ->
+                musicSessionManager.playDirect(song, actor = actor)
+        }
+    } else {
+        val audioUrl = neteaseMusicClient.getPlayableUrl(song.id)
+        me.rerere.rikkahub.plugin.webview.MusicPlayerService.playUri(
+            context,
+            audioUrl,
+            song.name,
+            song.artists,
+        )
+    }
+}
+
+@Composable
+private fun NeteaseSongCover(
+    coverUrl: String,
+    size: Dp,
+    cornerRadius: Dp,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    var loadFailed by remember(coverUrl) { mutableStateOf(false) }
+    val shape = RoundedCornerShape(cornerRadius)
+    Surface(
+        modifier = Modifier.size(size),
+        shape = shape,
+        color = colorScheme.tertiaryContainer,
+        border = BorderStroke(0.8.dp, colorScheme.outlineVariant.copy(alpha = 0.75f)),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = HugeIcons.MusicNote03,
+                contentDescription = null,
+                modifier = Modifier.size(size * 0.44f),
+                tint = colorScheme.tertiary,
+            )
+            if (coverUrl.isNotBlank() && !loadFailed) {
+                AsyncImage(
+                    model = coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { loadFailed = false },
+                    onError = { loadFailed = true },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(shape),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NeteasePlayActionButton(
+    isCurrentPlaying: Boolean,
+    isLoading: Boolean,
+    isHighlighted: Boolean,
+    size: Dp,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val containerColor = if (isHighlighted) colorScheme.primary else colorScheme.secondaryContainer
+    val contentColor = if (isHighlighted) colorScheme.onPrimary else colorScheme.primary
+    val border = if (isHighlighted) null else BorderStroke(0.8.dp, colorScheme.outlineVariant.copy(alpha = 0.8f))
+    Surface(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .clickable(enabled = !isLoading, onClick = onClick),
+        shape = CircleShape,
+        color = containerColor,
+        border = border,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(size * 0.46f),
+                    color = contentColor,
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Icon(
+                    imageVector = if (isCurrentPlaying) HugeIcons.Pause else HugeIcons.Play,
+                    contentDescription = if (isCurrentPlaying) "Pause" else "Play",
+                    tint = contentColor,
+                    modifier = Modifier.size(size * 0.46f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NeteasePreparedSongCard(
+    song: NeteaseSong,
+    playbackState: MusicPlaybackState?,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onPlayClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isCurrentSong = playbackState?.currentSong?.id == song.id
+    val playState = if (isCurrentSong) playbackState.playState else null
+    val isPlaying = playState == PlayState.PLAYING
+    val isBuffering = playState == PlayState.BUFFERING
+    val isPaused = playState == PlayState.PAUSED
+    val durationMs = if (isCurrentSong) playbackState.durationMs else 0L
+    val currentPosMs = if (isCurrentSong) playbackState.currentPositionMs else 0L
+    val progress = if (durationMs > 0L) {
+        (currentPosMs.toFloat() / durationMs).coerceIn(0f, 1f)
+    } else {
+        null
+    }
+
+    ChatFrostedCardSurface(
+        useFullCrystalSurface = true,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colorScheme.surfaceContainerLowest,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                NeteaseSongCover(
+                    coverUrl = song.coverUrl,
+                    size = 48.dp,
+                    cornerRadius = 12.dp,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = song.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        val statusLabel = when {
+                            isPlaying -> "播放中"
+                            isPaused -> "已暂停"
+                            isBuffering -> "缓冲中"
+                            else -> null
+                        }
+                        if (statusLabel != null) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (isPlaying) colorScheme.tertiaryContainer else colorScheme.secondaryContainer,
+                            ) {
+                                Text(
+                                    text = statusLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isPlaying) colorScheme.tertiary else colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    val subtitle = song.subtitleText()
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                NeteasePlayActionButton(
+                    isCurrentPlaying = isPlaying,
+                    isLoading = isLoading || isBuffering,
+                    isHighlighted = true,
+                    size = 38.dp,
+                    onClick = onPlayClick,
+                )
+            }
+            if (progress != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(colorScheme.onSurface.copy(alpha = 0.12f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(50))
+                            .background(colorScheme.primary),
+                    )
+                }
+            }
+            errorMessage?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NeteaseCandidatesCard(
+    candidates: List<NeteaseSong>,
+    playbackState: MusicPlaybackState?,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onSelectSong: (NeteaseSong) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    ChatFrostedCardSurface(
+        useFullCrystalSurface = true,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colorScheme.surfaceContainerLowest,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "找到多个版本，点击播放",
+                style = MaterialTheme.typography.titleSmall,
+                color = colorScheme.onSurface,
+            )
+            candidates.forEachIndexed { index, candidateSong ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        thickness = 0.6.dp,
+                        color = colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    )
+                }
+                val isCurrentSong = playbackState?.currentSong?.id == candidateSong.id
+                val playState = if (isCurrentSong) playbackState.playState else null
+                val isPlaying = playState == PlayState.PLAYING
+                val isBuffering = playState == PlayState.BUFFERING
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = !isLoading) { onSelectSong(candidateSong) }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    NeteaseSongCover(
+                        coverUrl = candidateSong.coverUrl,
+                        size = 38.dp,
+                        cornerRadius = 8.dp,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        Text(
+                            text = candidateSong.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val subtitle = candidateSong.subtitleText()
+                        if (subtitle.isNotBlank()) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    NeteasePlayActionButton(
+                        isCurrentPlaying = isPlaying,
+                        isLoading = isLoading || (isCurrentSong && isBuffering),
+                        isHighlighted = isCurrentSong && (isPlaying || isBuffering),
+                        size = 32.dp,
+                        onClick = { onSelectSong(candidateSong) },
+                    )
+                }
+            }
+            errorMessage?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.error,
+                )
+            }
+        }
+    }
 }

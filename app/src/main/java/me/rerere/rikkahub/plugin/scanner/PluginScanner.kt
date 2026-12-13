@@ -51,14 +51,51 @@ class PluginScanner(
      * 扫描所有插件
      */
     fun scanPlugins(): List<PluginInfo> {
+        installBundledPluginsIfMissing()
         val dir = ensurePluginsDir()
-        if (!dir.exists() || !dir.isDirectory) {
-            return emptyList()
-        }
-
-        return dir.listFiles { file -> file.isDirectory }
+        val builtInDir = File(context.filesDir, "builtin_plugins")
+        val builtIns = builtInDir.listFiles { file -> file.isDirectory && file.name !in retiredBundledDirectories }
             ?.mapNotNull { pluginDir -> loadPluginInfo(pluginDir) }
-            ?: emptyList()
+            .orEmpty()
+        val builtInIds = builtIns.mapTo(mutableSetOf()) { it.manifest.id }
+        val external = if (dir.exists() && dir.isDirectory) {
+            dir.listFiles { file -> file.isDirectory }?.mapNotNull { pluginDir -> loadPluginInfo(pluginDir) }.orEmpty()
+        } else emptyList()
+        return builtIns + external.filterNot {
+            it.manifest.id in builtInIds || it.manifest.id in retiredStudioPlugins
+        }
+    }
+
+    private val retiredBundledDirectories = setOf("com.orangechat.plugin.sleep-audio", "com.orangechat.plugin.pocket-melody")
+    private val retiredStudioPlugins = retiredBundledDirectories + "com.qi.pocket-melody"
+
+    private fun installBundledPluginsIfMissing() {
+        val bundledRoot = "builtin_plugins"
+        context.assets.list(bundledRoot).orEmpty().filterNot { it in retiredBundledDirectories }.forEach { pluginId ->
+            val assetPath = "$bundledRoot/$pluginId"
+            val target = File(File(context.filesDir, bundledRoot), pluginId)
+            val bundledVersion = runCatching {
+                context.assets.open("$assetPath/manifest.json").bufferedReader().use {
+                    json.decodeFromString(PluginManifest.serializer(), it.readText()).version
+                }
+            }.getOrNull() ?: return@forEach
+            val installedVersion = target.takeIf { it.exists() }
+                ?.let { loadPluginInfo(it)?.manifest?.version }
+            if (installedVersion == bundledVersion) return@forEach
+            target.deleteRecursively()
+            copyAssetDirectory(assetPath, target)
+        }
+    }
+
+    private fun copyAssetDirectory(assetPath: String, target: File) {
+        val children = context.assets.list(assetPath).orEmpty()
+        if (children.isEmpty()) {
+            target.parentFile?.mkdirs()
+            context.assets.open(assetPath).use { input -> target.outputStream().use(input::copyTo) }
+            return
+        }
+        target.mkdirs()
+        children.forEach { child -> copyAssetDirectory("$assetPath/$child", File(target, child)) }
     }
 
     /**
@@ -156,9 +193,10 @@ class PluginScanner(
     suspend fun completeImport(manifest: PluginManifest, tempDir: File): Result<PluginInfo> {
         return try {
             val existingPlugins = scanPlugins()
-            if (existingPlugins.any { it.manifest.id == manifest.id }) {
+            if (manifest.id in retiredStudioPlugins || existingPlugins.any { it.manifest.id == manifest.id }) {
                 tempDir.deleteRecursively()
-                return Result.failure(IllegalArgumentException("插件 ${manifest.id} 已存在"))
+                val reason = if (manifest.id in retiredStudioPlugins) "该功能已内置于橘瓣" else "插件 ${manifest.id} 已存在"
+                return Result.failure(IllegalArgumentException(reason))
             }
 
             val manifestFile = findManifest(tempDir)
@@ -229,11 +267,12 @@ class PluginScanner(
 
             // 5. 检查ID是否重复
             val existingPlugins = scanPlugins()
-            if (existingPlugins.any { it.manifest.id == manifest.id }) {
+            if (manifest.id in retiredStudioPlugins || existingPlugins.any { it.manifest.id == manifest.id }) {
                 // 清理临时文件
                 tempFile.delete()
                 tempDir.deleteRecursively()
-                return Result.failure(IllegalArgumentException("插件 ${manifest.id} 已存在"))
+                val reason = if (manifest.id in retiredStudioPlugins) "该功能已内置于橘瓣" else "插件 ${manifest.id} 已存在"
+                return Result.failure(IllegalArgumentException(reason))
             }
 
             // 6. 验证入口文件

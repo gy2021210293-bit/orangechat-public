@@ -1,0 +1,870 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>灵动乐坊</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #44394d;
+      --muted: #84778b;
+      --line: rgba(126, 100, 145, .18);
+      --accent: #937bb1;
+      --pink: #d99ebc;
+      --gold: #ad8750;
+      --selected: rgba(205, 185, 255, .22);
+      --header-bg: rgba(251, 247, 242, .88);
+      --nav-bg: rgba(255, 252, 248, .92);
+      --card-bg: linear-gradient(145deg, rgba(255,255,255,.90), rgba(255,255,255,.68));
+      --card-shadow: 0 14px 38px rgba(92, 69, 104, .08);
+      --item-bg: rgba(255, 255, 255, .68);
+      --input-bg: rgba(246, 240, 248, .88);
+      --slider-track: #c7b4d4;
+      --slider-thumb: #80639e;
+      --slider-ring: #fff;
+      --status-ink: #77618f;
+      --status-bg: rgba(239, 229, 247, .78);
+      --status-line: rgba(147, 123, 177, .25);
+      --danger: #a75163;
+      --danger-bg: rgba(198, 89, 113, .10);
+      --success: #3c825a;
+      --success-bg: rgba(60, 130, 90, .10);
+      --page-bg: radial-gradient(ellipse at 12% 5%, #fff2df 0%, transparent 44%),
+                 radial-gradient(ellipse at 90% 62%, #f2e8f8 0%, transparent 48%),
+                 #fbf7f2;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html { min-height: 100%; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      font: 14px/1.6 system-ui, -apple-system, "Noto Sans SC", sans-serif;
+      background: var(--page-bg);
+      background-attachment: fixed;
+      overflow-x: hidden;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; border: none; background: transparent; }
+    .app {
+      position: relative;
+      width: min(100%, 430px);
+      min-height: 100vh;
+      margin: auto;
+      padding: env(safe-area-inset-top) 18px calc(40px + env(safe-area-inset-bottom));
+    }
+    .top {
+      position: sticky;
+      top: env(safe-area-inset-top);
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 0 -18px 12px;
+      padding: 6px 18px 10px;
+      border-bottom: 1px solid var(--line);
+      background: var(--header-bg);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+    }
+    .brand { min-width: 0; }
+    .eyebrow {
+      margin: 0 0 2px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+      color: var(--accent);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .title-row {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      flex-wrap: nowrap;
+    }
+    .title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 650;
+      letter-spacing: .02em;
+      white-space: nowrap;
+    }
+    .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .badge-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 12px;
+      border-radius: 99px;
+      border: 1px solid var(--status-line);
+      background: var(--status-bg);
+      color: var(--status-ink);
+      font-size: 12px;
+      font-weight: 600;
+      transition: all .2s;
+      white-space: nowrap;
+    }
+    .badge-btn:active { transform: scale(0.96); }
+
+    /* 下拉刷新指示条 */
+    .pull-refresh-indicator {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 0;
+      overflow: hidden;
+      font-size: 11px;
+      color: var(--muted);
+      transition: height .2s ease, opacity .2s ease;
+      opacity: 0;
+    }
+    .pull-refresh-indicator.pulling {
+      height: 28px;
+      opacity: 1;
+      margin-bottom: 6px;
+    }
+    .pull-refresh-indicator.refreshing .pull-spinner {
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { 100% { transform: rotate(360deg); } }
+
+    /* 顶栏状态指示胶囊 (待机 / 播放中 / 已暂停，与 AI 电台风格一致) */
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 99px;
+      border: 1px solid var(--status-line);
+      background: var(--status-bg);
+      color: var(--status-ink);
+      font-size: 11.5px;
+      font-weight: 650;
+      transition: all .2s ease;
+      white-space: nowrap;
+      user-select: none;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .status-pill:active { transform: scale(0.96); }
+    .status-pill.playing {
+      border-color: rgba(147, 123, 177, .4);
+      background: rgba(147, 123, 177, .16);
+      color: var(--accent);
+    }
+    .status-pill.paused {
+      border-color: rgba(173, 135, 80, .35);
+      background: rgba(173, 135, 80, .14);
+      color: var(--gold);
+    }
+    .status-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+    }
+
+    /* 音浪动效 */
+    .sound-bars {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 12px;
+    }
+    .sound-bar {
+      width: 2.5px;
+      height: 100%;
+      background: var(--accent);
+      border-radius: 1px;
+      animation: soundWave 1.2s ease-in-out infinite alternate;
+    }
+    .sound-bar:nth-child(1) { height: 35%; animation-delay: 0.1s; }
+    .sound-bar:nth-child(2) { height: 90%; animation-delay: 0.35s; }
+    .sound-bar:nth-child(3) { height: 60%; animation-delay: 0.2s; }
+    .sound-bar:nth-child(4) { height: 100%; animation-delay: 0.45s; }
+    @keyframes soundWave {
+      0% { height: 25%; }
+      100% { height: 100%; }
+    }
+
+    /* 乐器筛选胶囊 */
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 14px 0 10px;
+    }
+    .section-title {
+      position: relative;
+      padding-left: 10px;
+      font-size: 14px;
+      font-weight: 650;
+      color: var(--ink);
+    }
+    .section-title::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 3px;
+      height: 12px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+    .instrument-tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+      scrollbar-width: none;
+    }
+    .instrument-tabs::-webkit-scrollbar { display: none; }
+    .inst-tab {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 7px 13px;
+      border-radius: 99px;
+      border: 1px solid var(--line);
+      background: var(--item-bg);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+      transition: all .2s;
+    }
+    .inst-tab.active {
+      border-color: var(--accent);
+      background: var(--selected);
+      color: var(--ink);
+      font-weight: 650;
+    }
+
+    /* 主卡片：乐曲详情与五线谱 */
+    .card {
+      margin-bottom: 14px;
+      padding: 16px;
+      border-radius: 22px;
+      background: var(--card-bg);
+      border: 1px solid var(--line);
+      box-shadow: var(--card-shadow);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      transition: all .3s ease;
+    }
+    .card.is-playing {
+      border-color: rgba(147, 123, 177, .36);
+      box-shadow: 0 16px 42px rgba(147, 123, 177, .12);
+    }
+    .tune-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .tune-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .tune-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .tune-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .meta-tag {
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(147, 123, 177, .12);
+      color: var(--accent);
+      font-weight: 500;
+    }
+    .tune-desc {
+      margin: 8px 0 0;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--muted);
+      font-style: italic;
+    }
+
+    /* 五线谱画布容器 */
+    .sheet-wrap {
+      margin-top: 12px;
+      padding: 10px 4px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, .72);
+      border: 1px solid rgba(126, 100, 145, .12);
+      overflow-x: auto;
+      min-height: 110px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .sheet-canvas {
+      width: 100%;
+    }
+    .sheet-canvas svg {
+      max-width: 100%;
+      height: auto;
+      display: block;
+      margin: 0 auto;
+    }
+
+    /* 播放控制条 */
+    .player-controls {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+    }
+    .progress-bar-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .progress-track {
+      position: relative;
+      flex: 1;
+      height: 6px;
+      border-radius: 99px;
+      background: var(--slider-track);
+      cursor: pointer;
+    }
+    .progress-fill {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 0%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, var(--accent), var(--pink));
+      transition: width .08s linear;
+    }
+    .time-lbl {
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      width: 32px;
+      text-align: right;
+    }
+    .ctrl-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 4px 4px;
+    }
+    .play-btn-circle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      border: none;
+      background: linear-gradient(135deg, #dfc7ff, #ffd7dd);
+      color: #241d3a;
+      box-shadow: 0 6px 20px rgba(147, 123, 177, .32);
+      transition: all .2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    }
+    .play-btn-circle:active { transform: scale(0.92); }
+    .play-btn-circle svg { width: 26px; height: 26px; }
+
+    /* 模式切换键（沉浸伴奏连播） */
+    .mode-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 13px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: var(--item-bg);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      transition: all .2s ease;
+    }
+    .mode-toggle-btn:active { transform: scale(0.95); }
+    .mode-toggle-btn.active {
+      border-color: var(--accent);
+      background: rgba(147, 123, 177, .12);
+      color: var(--accent);
+      box-shadow: 0 2px 10px rgba(147, 123, 177, .15);
+    }
+    .mode-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--muted);
+      transition: all .2s;
+    }
+    .mode-toggle-btn.active .mode-dot {
+      background: var(--accent);
+      box-shadow: 0 0 6px var(--accent);
+      animation: modePulse 1.8s infinite;
+    }
+    @keyframes modePulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.35); opacity: 0.6; }
+    }
+
+    .secondary-ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      border-radius: 13px;
+      border: 1px solid var(--line);
+      background: var(--item-bg);
+      color: var(--ink);
+      transition: all .2s;
+    }
+    .icon-btn:active { transform: scale(0.94); }
+
+    /* 速度调节滑块（占满整行） */
+    .speed-slider-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-top: 14px;
+      padding: 8px 14px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, .55);
+      border: 1px solid rgba(126, 100, 145, .1);
+      font-size: 12px;
+      color: var(--muted);
+      width: 100%;
+    }
+    .speed-lbl {
+      white-space: nowrap;
+      font-weight: 500;
+    }
+    .speed-slider {
+      flex: 1;
+      accent-color: var(--slider-thumb);
+      height: 4px;
+      border-radius: 99px;
+    }
+    .speed-val {
+      font-variant-numeric: tabular-nums;
+      font-weight: 650;
+      color: var(--ink);
+      width: 58px;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    /* 曲库列表 */
+    .library-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .tune-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: var(--item-bg);
+      border: 1px solid var(--line);
+      transition: all .2s;
+    }
+    .tune-item.active {
+      border-color: var(--accent);
+      background: var(--selected);
+    }
+    .tune-item-left {
+      min-width: 0;
+      flex: 1;
+    }
+    .tune-item-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+      margin-bottom: 2px;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .tune-item-meta {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .tune-item-ops {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .small-icon-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, .7);
+      border: 1px solid var(--line);
+      color: var(--ink);
+      font-size: 12px;
+    }
+    .small-icon-btn:active { transform: scale(0.92); }
+    .small-icon-btn:disabled { opacity: .5; }
+    .btn-export-tune { width: auto; gap: 3px; padding: 0 7px; font-size: 11px; }
+
+    /* 弹窗通用样式 */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      background: rgba(40, 30, 50, .45);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .25s ease;
+    }
+    .modal-overlay.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .modal-sheet {
+      width: min(100%, 430px);
+      max-height: 85%;
+      border-radius: 26px 26px 0 0;
+      background: #fdfaf6;
+      border: 1px solid var(--line);
+      box-shadow: 0 -10px 40px rgba(0,0,0,.15);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transform: translateY(100%);
+      transition: transform .3s cubic-bezier(.16, 1, .3, 1);
+    }
+    .modal-overlay.open .modal-sheet {
+      transform: translateY(0);
+    }
+    .modal-header {
+      padding: 16px 18px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--line);
+    }
+    .modal-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 650;
+    }
+    .modal-body {
+      padding: 16px 18px 24px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .form-row {
+      margin-bottom: 12px;
+    }
+    .form-label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .form-input, .form-textarea {
+      width: 100%;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--input-bg);
+      padding: 10px 12px;
+      color: var(--ink);
+      font-size: 13px;
+      outline: none;
+      transition: border-color .2s;
+    }
+    .form-input:focus, .form-textarea:focus {
+      border-color: var(--accent);
+    }
+    .form-textarea {
+      font-family: monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      resize: vertical;
+    }
+    .submit-btn {
+      width: 100%;
+      height: 44px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #dfc7ff, #ffd7dd);
+      color: #241d3a;
+      font-weight: 650;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      box-shadow: 0 4px 14px rgba(147, 123, 177, .25);
+      margin-top: 8px;
+    }
+    .submit-btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    /* 吐司提示 */
+    .toast {
+      position: fixed;
+      bottom: calc(24px + env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: rgba(68, 57, 77, .92);
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: all .25s ease;
+      z-index: 100;
+      box-shadow: 0 6px 20px rgba(0,0,0,.2);
+      white-space: nowrap;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+  <script src="js/abcjs-basic-min.js"></script>
+  <script src="js/instrument-samples.js"></script>
+  <script src="score-renderer.js"></script>
+  <script src="bridge.js"></script>
+</head>
+<body>
+  <div class="app">
+    <!-- 顶部横条 -->
+    <header class="top">
+      <div class="brand">
+        <p class="eyebrow">Oriental Pocket Melody</p>
+        <div class="title-row">
+          <h1 class="title">灵动乐坊</h1>
+          <span class="subtitle">零成本记谱</span>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button class="status-pill" id="status-pill" title="轻触控制播放/暂停">
+          <span class="status-icon" id="status-icon">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.2 19.1 19.1"/></svg>
+          </span>
+          <b id="status-text">待机</b>
+        </button>
+      </div>
+    </header>
+
+    <!-- 下拉刷新指示条（下拉即可刷新同步乐谱） -->
+    <div class="pull-refresh-indicator" id="pull-indicator">
+      <svg class="pull-spinner" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21h5v-5"/></svg>
+      <span id="pull-text">下拉即可刷新乐库</span>
+    </div>
+
+    <!-- 乐器切换胶囊 -->
+    <div class="section-head">
+      <span class="section-title">演奏乐器</span>
+    </div>
+    <div class="instrument-tabs" id="inst-tabs">
+      <button class="inst-tab active" data-inst="guzheng">🪕 古筝</button>
+      <button class="inst-tab" data-inst="pipa">🪕 琵琶</button>
+      <button class="inst-tab" data-inst="dizi">🎋 竹笛</button>
+      <button class="inst-tab" data-inst="dongxiao">🎍 箫笛</button>
+      <button class="inst-tab" data-inst="piano">🎹 古典钢琴</button>
+      <button class="inst-tab" data-inst="bianzhong">🔔 编钟/云磬</button>
+      <button class="inst-tab" data-inst="music_box">🎶 八音盒</button>
+    </div>
+
+    <!-- 主展示卡片：当前乐谱与五线谱 -->
+    <div class="card" id="main-card">
+      <div class="tune-header">
+        <div>
+          <div class="tune-title-row">
+            <h2 class="tune-title" id="cur-title">茉莉花</h2>
+            <div class="sound-bars" id="title-sound-bars" style="opacity: 0; transition: opacity .3s;">
+              <div class="sound-bar"></div>
+              <div class="sound-bar"></div>
+              <div class="sound-bar"></div>
+              <div class="sound-bar"></div>
+            </div>
+          </div>
+          <div class="tune-meta-row">
+            <span class="meta-tag" id="cur-meter">2/4 拍</span>
+            <span class="meta-tag" id="cur-key">G 调</span>
+            <span class="meta-tag" id="cur-inst-tag">古筝</span>
+          </div>
+          <p class="tune-desc" id="cur-desc">江南民歌经典，旋律宛转悠扬，清丽动人。</p>
+        </div>
+      </div>
+
+      <!-- 矢量五线谱画布 -->
+      <div class="sheet-wrap">
+        <div class="sheet-canvas" id="sheet-canvas"></div>
+      </div>
+
+      <!-- 播放控制区 -->
+      <div class="player-controls">
+        <div class="progress-bar-wrap">
+          <div class="progress-track" id="progress-track">
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+          <span class="time-lbl" id="time-lbl">0:00</span>
+        </div>
+
+        <div class="ctrl-row">
+          <button class="mode-toggle-btn active" id="btn-loop-mode" title="切换沉浸伴奏连播 / 单次试听">
+            <span class="mode-dot"></span>
+            <span id="loop-mode-text">沉浸连播</span>
+          </button>
+
+          <button class="play-btn-circle" id="btn-play-pause" title="播放/暂停">
+            <svg id="play-icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 21 12 7 20 7 4"/></svg>
+            <svg id="pause-icon" viewBox="0 0 24 24" fill="currentColor" style="display:none;"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
+          </button>
+
+          <div class="secondary-ctrl-group">
+            <button class="icon-btn" id="btn-view-code" title="查看 ABC 源代码">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 节拍速度调节滑块（占满整行） -->
+        <div class="speed-slider-row">
+          <span class="speed-lbl">节拍速度</span>
+          <input type="range" class="speed-slider" id="bpm-slider" min="40" max="200" value="76">
+          <span class="speed-val" id="bpm-val">76 BPM</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 曲库列表 -->
+    <div class="section-head">
+      <span class="section-title">乐谱典藏</span>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button class="badge-btn" id="btn-open-ai" title="让 AI 灵感谱曲">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+          AI 谱曲
+        </button>
+        <button class="badge-btn" id="btn-open-custom">＋ 自定义记谱</button>
+      </div>
+    </div>
+    <div class="library-list" id="library-list"></div>
+    <details class="tune-desc" style="margin-top:18px;font-style:normal;overflow-wrap:anywhere">
+      <summary>音色来源与许可</summary>
+      <p>古典钢琴：Salamander Grand Piano v3，Alexander Holm，CC BY 3.0。
+        琵琶：PipaSet，Yuancheng Wang、Yuyang Jing、Wei Wei、Dorian Cazau、Olivier Adam、Qiao Wang，CC BY 4.0。
+        录音经单音截取、单声道转换、重采样和淡出处理，演奏时移调与混音。原作者不为本插件背书。</p>
+      <p><a href="https://github.com/sfzinstruments/SalamanderGrandPiano">钢琴来源</a> ·
+        <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> ·
+        <a href="https://zenodo.org/records/6760047">琵琶来源</a> ·
+        <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></p>
+    </details>
+  </div>
+
+  <!-- 弹窗：AI 谱曲 -->
+  <div class="modal-overlay" id="ai-modal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 class="modal-title">AI 灵感谱曲</h3>
+        <button class="icon-btn" id="btn-close-ai" style="width:30px;height:30px;">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label class="form-label">意境或主题</label>
+          <input type="text" class="form-input" id="ai-prompt-input" placeholder="例如：春江花月夜风格的悠扬箫声、欢快清脆的小调..." value="来一首江南水乡温润柔美的五声竹笛曲">
+        </div>
+        <div class="form-row">
+          <label class="form-label">推荐乐器</label>
+          <select class="form-input" id="ai-inst-select">
+            <option value="guzheng" selected>古筝（清丽流转 · 泡桐共鸣）</option>
+            <option value="pipa">琵琶（清脆明亮 · 颗粒弹挑）</option>
+            <option value="dizi">竹笛（膜鸣清朗 · 欢快明丽）</option>
+            <option value="dongxiao">箫笛（柔和管乐）</option>
+            <option value="piano">古典钢琴（三角钢琴实录）</option>
+            <option value="bianzhong">编钟 / 云磬（宏远古雅 · 青铜余韵）</option>
+            <option value="music_box">八音盒（纯净梦幻 · 童话安神）</option>
+          </select>
+        </div>
+        <button class="submit-btn" id="btn-submit-ai">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+          开始即兴谱曲
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗：ABC 乐谱源代码 / 自定义导入 -->
+  <div class="modal-overlay" id="code-modal">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 class="modal-title" id="code-modal-title">ABC 记谱代码</h3>
+        <button class="icon-btn" id="btn-close-code" style="width:30px;height:30px;">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label class="form-label">曲名</label>
+          <input type="text" class="form-input" id="custom-title-input" placeholder="乐曲名称">
+        </div>
+        <div class="form-row">
+          <label class="form-label">ABC 代码内容</label>
+          <textarea class="form-textarea" id="custom-code-area" rows="8" placeholder="X:1&#10;T:曲名&#10;M:4/4&#10;L:1/4&#10;K:C&#10;C D E F|..."></textarea>
+        </div>
+        <button class="submit-btn" id="btn-save-custom">保存并载入乐谱</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="melody.js"></script>
+</body>
+</html>

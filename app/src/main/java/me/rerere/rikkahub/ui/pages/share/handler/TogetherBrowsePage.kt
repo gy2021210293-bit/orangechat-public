@@ -2,27 +2,44 @@ package me.rerere.rikkahub.ui.pages.share.handler
 
 import android.webkit.CookieManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -39,7 +56,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chrisbanes.haze.rememberHazeState
@@ -51,10 +69,15 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Earth
+import me.rerere.hugeicons.stroke.Link01
+import me.rerere.hugeicons.stroke.Message02
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.datastore.getCurrentChatModel
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.ui.components.ai.ChatInput
+import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.webview.WebView
 import me.rerere.rikkahub.ui.components.webview.rememberWebViewState
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -69,6 +92,7 @@ import me.rerere.rikkahub.ui.pages.share.handler.TogetherBrowseRules.platformFor
 import me.rerere.rikkahub.ui.pages.share.handler.TogetherBrowseRules.normalizeUrl
 import me.rerere.rikkahub.ui.pages.share.handler.SharedPostImageDownloader
 import me.rerere.rikkahub.ui.pages.share.handler.SharedPostLinkRules
+import me.rerere.rikkahub.ui.theme.CustomColors
 import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.koin.androidx.compose.koinViewModel
@@ -103,13 +127,30 @@ private const val TOGETHER_SNAPSHOT_SCRIPT = """
     : !requiresLogin && x && /\/status\//.test(location.pathname)
       ? Array.from(document.querySelectorAll('article')).filter(node => node !== article)
         .map(node => clean(node.innerText)).filter(Boolean).slice(0, 80) : [];
-  const imageRoot = xhs ? document.querySelector('.narmal-note-container') || article
+  const noteId = xhs ? location.pathname.match(/^\/(?:explore|discovery\/item)\/([a-f0-9]{24})\/?$/i)?.[1] : null;
+  const isPost = !xhs || !!noteId;
+  const imageRoot = xhs ? (isPost ? (document.querySelector('.narmal-note-container') || article) : null)
     : article || document.querySelector('main') || document.body;
-  const images = !requiresLogin && imageRoot ? Array.from(imageRoot.querySelectorAll('img'))
-    .filter(img => xhs ? !!img.closest('.note-image-box, .note-image-container') ||
-      (img.naturalWidth >= 300 && img.naturalHeight >= 300)
-      : img.getClientRects().length && img.naturalWidth >= 120 && img.naturalHeight >= 120)
+  const isAvatar = el => {
+    try {
+      const src = el.currentSrc || el.src || '';
+      return /\/avatar/i.test(src) || /avatar/i.test(el.className || '');
+    } catch (_) { return false; }
+  };
+  const images = !requiresLogin && imageRoot ? Array.from(imageRoot.querySelectorAll('img, video[poster]'))
+    .filter(img => {
+      if (isAvatar(img)) return false;
+      if (img.tagName === 'VIDEO') return !!img.getAttribute('poster');
+      if (xhs) {
+        return !!img.closest('.note-image-box, .note-image-container, .comment-item, [class*="comment"]') ||
+          (img.naturalWidth >= 120 && img.naturalHeight >= 120);
+      }
+      return img.getClientRects().length && img.naturalWidth >= 120 && img.naturalHeight >= 120;
+    })
     .map(img => {
+      if (img.tagName === 'VIDEO') {
+        try { return new URL(img.getAttribute('poster'), location.href).href; } catch (_) { return ''; }
+      }
       const srcset = img.getAttribute('srcset') || img.getAttribute('data-srcset') || '';
       const bestSrcset = srcset.split(',').map(item => item.trim().split(/\s+/)[0]).filter(Boolean).pop();
       const source = img.currentSrc && /^https?:/i.test(img.currentSrc) ? img.currentSrc
@@ -124,12 +165,13 @@ private const val TOGETHER_SNAPSHOT_SCRIPT = """
       if (xhs) return /(^|\.)(xhscdn\.com|xiaohongshu\.com)$/.test(imageHost);
       return parsed.protocol === 'https:';
     }) : [];
-  const noteId = xhs ? location.pathname.match(/^\/(?:explore|discovery\/item)\/([a-f0-9]{24})\/?$/i)?.[1] : null;
   const note = noteId ? window.__INITIAL_STATE__?.note?.noteDetailMap?.[noteId]?.note : null;
-  const stateImages = !requiresLogin && note && note.noteId === noteId ? (note.imageList || [])
-    .map(image => image.urlDefault || image.infoList?.find(item => item.imageScene === 'WB_DFT')?.url
-      || image.url || image.urlPre || image.infoList?.[0]?.url || '')
-    .filter(src => /^https?:\/\//i.test(src)) : [];
+  const videoCover = noteId && note ? (note.video?.image?.urlDefault || note.video?.cover?.urlDefault || note.video?.image?.url || note.video?.cover?.url || note.video?.media?.firstFrame?.url || '') : '';
+  const stateImages = !requiresLogin && isPost && note && note.noteId === noteId ? [
+    ...(note.imageList || []).map(image => image.urlDefault || image.infoList?.find(item => item.imageScene === 'WB_DFT')?.url
+      || image.url || image.urlPre || image.infoList?.[0]?.url || ''),
+    videoCover
+  ].filter(src => /^https?:\/\//i.test(src)) : [];
   const links = Array.from(document.querySelectorAll('a[href]')).filter(a => a.getClientRects().length);
   const candidates = requiresLogin ? [] : links.map(a => {
     const rawHref = a.href;
@@ -223,6 +265,7 @@ fun TogetherBrowsePage(
     var snapshot by remember { mutableStateOf<TogetherBrowseSnapshot?>(null) }
     var snapshotVersion by remember { mutableIntStateOf(0) }
     var sendBaseline by remember { mutableIntStateOf(Int.MAX_VALUE) }
+    val sentImageUrls = remember(conversationId) { mutableSetOf<String>() }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
 
     suspend fun readSnapshot(): TogetherBrowseSnapshot? {
@@ -247,13 +290,15 @@ fun TogetherBrowsePage(
             }
             val commentsJson = json.optJSONArray("comments") ?: JSONArray()
             val imagesJson = json.optJSONArray("images") ?: JSONArray()
+            val isPost = platform == null || TogetherBrowseRules.isPostUrl(platform, pageUrl)
+            val shouldExtractImages = !requiresLogin && isPost
             TogetherBrowseSnapshot(
                 url = pageUrl,
                 title = json.optString("title"),
                 text = json.optString("text"),
                 comments = if (requiresLogin) emptyList() else (0 until commentsJson.length()).map(commentsJson::getString),
-                imageUrls = if (requiresLogin) emptyList() else (0 until imagesJson.length()).map(imagesJson::getString)
-                    .filter { normalizeUrl(it) != null }.distinct().take(9),
+                imageUrls = if (shouldExtractImages) (0 until imagesJson.length()).map(imagesJson::getString)
+                    .filter { normalizeUrl(it) != null }.distinct().take(30) else emptyList(),
                 candidates = if (requiresLogin) emptyList() else if (platform != null) {
                     filterCandidates(platform, candidates, pageUrl)
                 } else {
@@ -361,14 +406,17 @@ fun TogetherBrowsePage(
             snapshot = usable
             snapshotVersion++
             allowRecommendation = usable != null && !usable.requiresLogin && usable.candidates.isNotEmpty()
-            val importedImages = if (usable != null && usable.imageUrls.isNotEmpty()) {
-                val platform = platformFor(usable.url)
+            val newImageUrls = if (usable != null && usable.imageUrls.isNotEmpty()) {
+                usable.imageUrls.filter { normalizeUrl(it) !in sentImageUrls }
+            } else emptyList()
+            val savedImages = if (newImageUrls.isNotEmpty()) {
+                val platform = platformFor(usable!!.url)
                 val downloaded = if (usable.requiresLogin) emptyList() else {
                     val imageReferer = if (platform == null) {
                         URI(usable.url).let { "${it.scheme}://${it.host}${if (it.port >= 0) ":${it.port}" else ""}/" }
                     } else usable.url
                     imageDownloader.download(
-                        usable.imageUrls.filter {
+                        newImageUrls.take(9).filter {
                             if (platform == null) TogetherBrowseRules.isWebImageUrl(it)
                             else TogetherBrowseRules.isTrustedImageUrl(platform, it)
                         },
@@ -387,9 +435,12 @@ fun TogetherBrowsePage(
                     )
                 }
                 withContext(Dispatchers.IO) {
-                    filesManager.createChatImageFilesByByteArrays(downloaded.map { it.bytes to it.mimeType })
-                }.map { UIMessagePart.Image(it.toString()) }
+                    saveDownloadedPostImages(downloaded) { image ->
+                        filesManager.createChatImageFilesByByteArrays(listOf(image.bytes to image.mimeType)).singleOrNull()
+                    }
+                }
             } else emptyList()
+            val importedImages = savedImages.map { UIMessagePart.Image(it.second.toString()) }
 
             val userParts = contentOverride ?: inputState.getContents()
             val userText = userParts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
@@ -428,6 +479,7 @@ fun TogetherBrowsePage(
             }
             sendBaseline = conversation.currentMessages.size
             chatVM.handleMessageSend(contents, answer = answer)
+            savedImages.forEach { (url, _) -> normalizeUrl(url)?.let(sentImageUrls::add) }
             inputState.clearInput()
             status = if (usable == null) "已只发送你的消息；网页内容没有读取成功。"
             else if (usable.requiresLogin) "已发送你的消息；页面要求登录，未附加页面内容。"
@@ -442,54 +494,181 @@ fun TogetherBrowsePage(
         }
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = { navigator.popBackStack() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                Text("退出")
-            }
-            if (!showPlatformPicker) {
-                TextButton(onClick = { sheetOpen = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                    Text("和 AI 聊")
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CustomColors.topBarColors.containerColor)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        TopAppBar(
+            title = {
+                Text(
+                    text = "一起刷",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            navigationIcon = { BackButton() },
+            actions = {
+                if (!showPlatformPicker) {
+                    FilledTonalButton(
+                        onClick = { sheetOpen = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.padding(end = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Message02,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text("和 AI 聊", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
-            }
-        }
+            },
+            windowInsets = WindowInsets(0),
+            colors = CustomColors.topBarColors,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
         if (showPlatformPicker) {
             Column(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("选择平台，或粘贴网页链接")
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = {
-                        webState.loadUrl(X.homeUrl)
-                        showPlatformPicker = false
-                    }) { Text("打开 X") }
-                    Button(onClick = {
-                        webState.loadUrl(XIAOHONGSHU.homeUrl)
-                        showPlatformPicker = false
-                    }) { Text("打开小红书") }
-                }
-                OutlinedTextField(
-                    value = customUrl,
-                    onValueChange = { customUrl = it },
+                Card(
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("粘贴网页链接") },
-                    singleLine = true,
-                )
-                Button(onClick = {
-                    val normalized = normalizeUrl(customUrl)
-                    if (normalized == null) status = "请输入有效的网页链接。"
-                    else {
-                        webState.loadUrl(normalized)
-                        showPlatformPicker = false
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CustomColors.cardColorsOnSurfaceContainer,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Surface(
+                                modifier = Modifier.size(42.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = HugeIcons.Earth,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "选择平台，或粘贴网页链接",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "打开后点击右上角「和 AI 聊」，即可把当前页面与评论分享给助手",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    webState.loadUrl(X.homeUrl)
+                                    showPlatformPicker = false
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                            ) { Text("打开 X") }
+                            FilledTonalButton(
+                                onClick = {
+                                    webState.loadUrl(XIAOHONGSHU.homeUrl)
+                                    showPlatformPicker = false
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                            ) { Text("打开小红书") }
+                        }
                     }
-                }) { Text("打开链接") }
-                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CustomColors.cardColorsOnSurfaceContainer,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.Link01,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "打开自定义链接",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        OutlinedTextField(
+                            value = customUrl,
+                            onValueChange = { customUrl = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("粘贴网页链接") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        Button(
+                            onClick = {
+                                val normalized = normalizeUrl(customUrl)
+                                if (normalized == null) status = "请输入有效的网页链接。"
+                                else {
+                                    webState.loadUrl(normalized)
+                                    showPlatformPicker = false
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text("打开链接") }
+                        if (status.isNotBlank()) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ) {
+                                Text(
+                                    text = status,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         } else {
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -511,11 +690,12 @@ fun TogetherBrowsePage(
                 )
                 if (status.startsWith("页面要求登录") || status.startsWith("网页加载失败")) {
                     Surface(
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                     ) {
-                        Text(status, modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall)
+                        Text(status, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -529,33 +709,40 @@ fun TogetherBrowsePage(
             dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle() },
         ) {
             Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
-                    listOf(true to "附带当前页", false to "仅发送消息").forEach { (withPage, label) ->
-                        val selected = attachCurrentPage == withPage
-                        Surface(
+                    val options = listOf(true to "附带当前页", false to "仅发送消息")
+                    options.forEachIndexed { index, (withPage, label) ->
+                        SegmentedButton(
+                            selected = attachCurrentPage == withPage,
                             onClick = { attachCurrentPage = withPage },
-                            modifier = Modifier.weight(1f),
-                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            shape = MaterialTheme.shapes.small,
+                            shape = SegmentedButtonDefaults.itemShape(index, options.size),
                         ) {
-                            Text(
-                                label,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
-                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelLarge,
-                                textAlign = TextAlign.Center,
-                            )
+                            Text(label)
                         }
                     }
                 }
                 if (status.isNotBlank()) {
-                    Text(status, modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Text(
+                            text = status,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 recommendedCandidate?.let { candidate ->
-                    Surface(
+                    Card(
                         onClick = {
                             if (snapshot?.candidates?.any { it.url == candidate.url } == true) {
                                 webState.loadUrl(candidate.url)
@@ -565,14 +752,47 @@ fun TogetherBrowsePage(
                                 sheetOpen = false
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                     ) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text("AI 想看这条", style = MaterialTheme.typography.labelMedium)
-                            Text(candidate.title, maxLines = 2)
-                            Text("点击确认打开", style = MaterialTheme.typography.labelSmall)
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "AI 想看这条",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                ) {
+                                    Text(
+                                        text = "点击确认打开",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = candidate.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -634,6 +854,7 @@ fun TogetherBrowsePage(
                     },
                     onUpdateSearchService = { index -> chatVM.updateSettings(settings.copy(searchServiceSelected = index)) },
                     onCompressContext = chatVM::handleCompressContext,
+                    onOmitToolInteractions = chatVM::handleOmitToolInteractions,
                     onCancelClick = { chatVM.stopGeneration() },
                     onSendClick = { scope.launch { sendWithCurrentPage() } },
                     onLongSendClick = { scope.launch { sendWithCurrentPage(answer = false) } },

@@ -109,6 +109,11 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantDesireTemplatesPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantDesireActiveRulesPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantMemoryPage
 import me.rerere.rikkahub.ui.pages.memory.LocalMemoryManagerPage
+import me.rerere.rikkahub.ui.pages.journal.JournalPage
+import me.rerere.rikkahub.ui.pages.journal.DeskCalendarPage
+import me.rerere.rikkahub.ui.pages.diet.DietPage
+import me.rerere.rikkahub.ui.pages.checkin.DailyCheckinPage
+import me.rerere.rikkahub.ui.pages.studio.StudioPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantPromptPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantRequestPage
 import me.rerere.rikkahub.ui.pages.backup.BackupPage
@@ -159,11 +164,13 @@ import me.rerere.rikkahub.ui.pages.setting.SettingSearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSpeechPage
 import me.rerere.rikkahub.ui.pages.setting.SettingWebPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSystemToolsPage
+import me.rerere.rikkahub.ui.pages.setting.SettingImageMemoryPage
 import me.rerere.rikkahub.ui.pages.setting.SettingStickersPage
 import me.rerere.rikkahub.ui.pages.setting.SecuritySettingPage
 import me.rerere.rikkahub.ui.pages.setting.SettingProactiveMessagePage
 import me.rerere.rikkahub.ui.pages.setting.SettingWeixinBotPage
 import me.rerere.rikkahub.ui.pages.setting.SettingQqBotPage
+import me.rerere.rikkahub.ui.pages.setting.SettingStackChanPage
 import me.rerere.rikkahub.plugin.webview.PluginWebViewPage
 import me.rerere.rikkahub.ui.pages.memory.MemoryBankPage
 import me.rerere.rikkahub.ui.components.ui.EmojiPickerPage
@@ -234,6 +241,13 @@ class RouteActivity : ComponentActivity() {
         }
     }
 
+    private fun Intent.calendarTarget(): Screen.DeskCalendar? {
+        val date = getStringExtra("deskCalendarDate") ?: return null
+        val conversationId = getStringExtra("deskCalendarConversation") ?: return null
+        if (runCatching { java.time.LocalDate.parse(date); Uuid.parse(conversationId) }.isFailure) return null
+        return Screen.DeskCalendar(conversationId, date)
+    }
+
     private fun disableNavigationBarContrast() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -268,6 +282,9 @@ class RouteActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        intent.calendarTarget()?.let { target ->
+            Snapshot.withMutableSnapshot { navStack?.add(target) }
+        }
         // Navigate to the chat screen if a conversation ID is provided
         intent.getStringExtra("conversationId")?.let { text ->
             val autoStartVoice = intent.getBooleanExtra("autoStartVoice", false)
@@ -340,18 +357,24 @@ class RouteActivity : ComponentActivity() {
         val eventBus = koinInject<AppEventBus>()
         val migrationState by DatabaseMigrationTracker.state.collectAsStateWithLifecycle()
 
+        val calendarTarget = intent.calendarTarget()
+        val initialConversationId = intent.getStringExtra("conversationId") ?: calendarTarget?.conversationId
+        val autoStartVoice = intent.getBooleanExtra("autoStartVoice", false)
         val startScreen = Screen.Chat(
-            id = if (readBooleanPreference("create_new_conversation_on_start", true)) {
+            id = initialConversationId ?: if (readBooleanPreference("create_new_conversation_on_start", true)) {
                 Uuid.random().toString()
             } else {
                 readStringPreference(
                     "lastConversationId",
                     Uuid.random().toString()
                 ) ?: Uuid.random().toString()
-            }
+            },
+            autoStartVoice = if (initialConversationId != null) autoStartVoice else false,
         )
 
-        val backStack = rememberNavBackStack(startScreen)
+        val backStack = rememberNavBackStack(
+            *listOfNotNull(startScreen, calendarTarget).toTypedArray()
+        )
         SideEffect { this@RouteActivity.navStack = backStack }
 
         ShareHandler(backStack)
@@ -371,6 +394,22 @@ class RouteActivity : ComponentActivity() {
                         val alreadyIncoming = backStack.lastOrNull() is Screen.IncomingCall
                         if (!alreadyIncoming) {
                             backStack.add(Screen.IncomingCall(convId))
+                        }
+                    }
+                    is AppEvent.NavigateToChat -> {
+                        val convId = event.conversationId
+                        Snapshot.withMutableSnapshot {
+                            val existingIndex = backStack.indexOfLast {
+                                it is Screen.Chat && it.id == convId
+                            }
+                            if (existingIndex >= 0) {
+                                if (existingIndex != backStack.lastIndex) {
+                                    val existing = backStack.removeAt(existingIndex) as Screen.Chat
+                                    backStack.add(existing)
+                                }
+                            } else {
+                                backStack.add(Screen.Chat(convId))
+                            }
                         }
                     }
                 }
@@ -468,6 +507,10 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.Favorite> {
                                 FavoritePage()
+                            }
+
+                            entry<Screen.InsightPool> { key ->
+                                me.rerere.rikkahub.ui.pages.insight.InsightPoolPage(key.assistantId, key.batchId)
                             }
 
                             entry<Screen.Assistant> {
@@ -693,6 +736,10 @@ entry<Screen.Extensions> {
                                 SettingSystemToolsPage()
                             }
 
+                            entry<Screen.SettingImageMemory> {
+                                SettingImageMemoryPage(onBack = { backStack.removeLastOrNull() })
+                            }
+
                             entry<Screen.SettingStickers> {
                                 SettingStickersPage()
                             }
@@ -711,6 +758,14 @@ entry<Screen.Extensions> {
 
                             entry<Screen.SettingQqBot> {
                                 SettingQqBotPage()
+                            }
+
+                            entry<Screen.SettingStackChan> { route ->
+                                SettingStackChanPage(assistantId = route.assistantId)
+                            }
+
+                            entry<Screen.SettingAiSay> {
+                                me.rerere.rikkahub.ui.pages.setting.SettingAiSayPage()
                             }
 
                             entry<Screen.Workflows> {
@@ -786,6 +841,49 @@ entry<Screen.Extensions> {
                             entry<Screen.MemoryBank> {
                                 MemoryBankPage(
                                     onBack = { backStack.removeLastOrNull() }
+                                )
+                            }
+
+                            entry<Screen.DeskCalendar> { key ->
+                                DeskCalendarPage(
+                                    conversationId = key.conversationId,
+                                    initialDate = key.date,
+                                    onBack = { backStack.removeLastOrNull() },
+                                    onOpenJournal = { date, writeWithAi ->
+                                        backStack.add(Screen.Journal(key.conversationId, date, writeWithAi))
+                                    },
+                                    onOpenDiet = { date ->
+                                        backStack.add(Screen.Diet(key.conversationId, date))
+                                    },
+                                    onOpenHealth = {
+                                        backStack.add(Screen.Health)
+                                    },
+                                )
+                            }
+
+                            entry<Screen.Journal> { key ->
+                                JournalPage(
+                                    conversationId = key.conversationId,
+                                    writeWithAi = key.writeWithAi,
+                                    initialDate = key.date,
+                                    onBack = { backStack.removeLastOrNull() },
+                                )
+                            }
+
+                            entry<Screen.Studio> { key ->
+                                StudioPage(key.radio, key.conversationId)
+                            }
+                            entry<Screen.Diet> { key ->
+                                DietPage(
+                                    conversationId = key.conversationId,
+                                    initialDate = key.date,
+                                    onBack = { backStack.removeLastOrNull() },
+                                )
+                            }
+                            entry<Screen.DailyCheckin> { key ->
+                                DailyCheckinPage(
+                                    conversationId = key.conversationId,
+                                    onBack = { backStack.removeLastOrNull() },
                                 )
                             }
 
@@ -961,6 +1059,9 @@ sealed interface Screen : NavKey {
     data object Favorite : Screen
 
     @Serializable
+    data class InsightPool(val assistantId: String, val batchId: String? = null) : Screen
+
+    @Serializable
     data object Assistant : Screen
 
     @Serializable
@@ -1013,6 +1114,21 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object ImageGen : Screen
+
+    @Serializable
+    data class Journal(val conversationId: String, val date: String? = null, val writeWithAi: Boolean = false) : Screen
+
+    @Serializable
+    data class DeskCalendar(val conversationId: String, val date: String? = null) : Screen
+
+    @Serializable
+    data class Studio(val radio: Boolean, val conversationId: String) : Screen
+
+    @Serializable
+    data class Diet(val conversationId: String, val date: String? = null) : Screen
+
+    @Serializable
+    data class DailyCheckin(val conversationId: String? = null) : Screen
 
     @Serializable
     data class WebView(val url: String = "", val content: String = "") : Screen
@@ -1126,6 +1242,9 @@ sealed interface Screen : NavKey {
     data object SettingSystemTools : Screen
 
     @Serializable
+    data object SettingImageMemory : Screen
+
+    @Serializable
     data object Music : Screen
 
     @Serializable
@@ -1145,6 +1264,12 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingQqBot : Screen
+
+    @Serializable
+    data class SettingStackChan(val assistantId: String) : Screen
+
+    @Serializable
+    data object SettingAiSay : Screen
 
     @Serializable
     data object Health : Screen

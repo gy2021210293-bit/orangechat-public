@@ -46,15 +46,33 @@ data class UIMessage(
             // Handle Parts
             var newParts = delta.parts.fold(parts) { acc, deltaPart ->
                 when (deltaPart) {
-                    is UIMessagePart.Text -> {
-                        // Skip empty text deltas
-                        if (deltaPart.text.isEmpty()) {
-                            acc
-                        } else {
+                    is UIMessagePart.Text -> when {
+                        // 无内容也无元数据的空文本 delta 直接跳过
+                        deltaPart.text.isEmpty() && deltaPart.metadata == null -> acc
+
+                        // 只承载 thoughtSignature 等元数据的空文本 delta：
+                        // 优先挂到当前还没有元数据的文本/思考块上，否则单独保留，保证下一轮能原样回传
+                        deltaPart.text.isEmpty() -> {
+                            val lastPart = acc.lastOrNull()
+                            when {
+                                lastPart is UIMessagePart.Text && lastPart.metadata == null ->
+                                    acc.dropLast(1) + lastPart.copy(metadata = deltaPart.metadata)
+
+                                lastPart is UIMessagePart.Reasoning && lastPart.metadata == null ->
+                                    acc.dropLast(1) + lastPart.copy(metadata = deltaPart.metadata)
+
+                                else -> acc + deltaPart
+                            }
+                        }
+
+                        else -> {
                             val lastPart = acc.lastOrNull()
                             if (lastPart is UIMessagePart.Text) {
                                 // Append to the last Text part
-                                acc.dropLast(1) + lastPart.copy(text = lastPart.text + deltaPart.text)
+                                acc.dropLast(1) + lastPart.copy(
+                                    text = lastPart.text + deltaPart.text,
+                                    metadata = deltaPart.metadata ?: lastPart.metadata,
+                                )
                             } else {
                                 // Create new Text part
                                 acc + deltaPart
@@ -334,21 +352,39 @@ fun List<UIMessage>.limitContext(limit: Int): List<UIMessage> {
     return this.subList(adjustedStartIndex, this.size)
 }
 
-/** Provider-bound privacy guard for asynchronous chat-generated images. */
+/** Provider-bound guard for asynchronous chat-generated images and sent-image local paths. */
 fun List<UIMessage>.sanitizeGeneratedImagesForProvider(): List<UIMessage> = map { message ->
     message.copy(parts = message.parts.map { part ->
-        if (part !is UIMessagePart.Image ||
-            part.metadata?.get("generated_image")?.jsonPrimitive?.booleanOrNull != true
-        ) return@map part
-        val description = part.metadata?.get("description")?.jsonPrimitive?.content.orEmpty()
-        val status = part.metadata?.get("status")?.jsonPrimitive?.content
-        UIMessagePart.Text(
-            when (status) {
-                "pending" -> "AI 正在生成一张图片：$description"
-                "failed" -> "AI 曾尝试生成一张图片：$description，但生成失败"
-                else -> "AI 曾发送一张图片：$description"
+        when {
+            part is UIMessagePart.Image &&
+                part.metadata?.get("generated_image")?.jsonPrimitive?.booleanOrNull == true -> {
+                val description = part.metadata?.get("description")?.jsonPrimitive?.content.orEmpty()
+                val status = part.metadata?.get("status")?.jsonPrimitive?.content
+                UIMessagePart.Text(
+                    when (status) {
+                        "pending" -> "AI 正在生成一张图片：$description"
+                        "failed" -> "AI 曾尝试生成一张图片：$description，但生成失败"
+                        else -> "AI 曾发送一张图片：$description"
+                    }
+                )
             }
-        )
+
+            part is UIMessagePart.Tool && part.toolName == "send_image" && part.isExecuted -> {
+                part.copy(output = part.output.map { outputPart ->
+                    if (outputPart !is UIMessagePart.Text) return@map outputPart
+                    val sanitized = runCatching {
+                        val obj = json.parseToJsonElement(outputPart.text) as? JsonObject ?: return@runCatching null
+                        if (obj["orangechat_sent_image"]?.jsonPrimitive?.booleanOrNull != true || !obj.containsKey("local_uri")) {
+                            return@runCatching null
+                        }
+                        JsonObject(obj.filterKeys { it != "local_uri" }).toString()
+                    }.getOrNull()
+                    if (sanitized != null) UIMessagePart.Text(sanitized) else outputPart
+                })
+            }
+
+            else -> part
+        }
     })
 }
 
@@ -834,6 +870,11 @@ sealed class UIMessageAnnotation {
         val title: String,
         val url: String
     ) : UIMessageAnnotation()
+
+    // 标记由压缩历史功能生成的摘要消息, 再次压缩时据此摘出并显式注入
+    @Serializable
+    @SerialName("compression_summary")
+    data object CompressionSummary : UIMessageAnnotation()
 }
 
 @Serializable

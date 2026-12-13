@@ -144,6 +144,10 @@ class RootfsInstaller(
                     input.skipFully(header.size.paddingSize())
                     continue
                 }
+                if (normalizeTarPath(header.name).isEmpty()) {
+                    input.skipFully(header.size.paddedTarSize())
+                    continue
+                }
                 val target = targetDir.safeResolve(header.name)
                 target.parentFile?.mkdirs()
                 when (header.type) {
@@ -324,6 +328,7 @@ class RootfsInstaller(
 
     private fun File.safeResolve(path: String): File {
         val normalized = normalizeTarPath(path)
+        require(normalized.isNotEmpty()) { "Invalid rootfs entry path: $path" }
         val root = canonicalFile
         val target = File(root, normalized).canonicalFile
         require(target.path == root.path || target.path.startsWith(root.path + File.separator)) {
@@ -339,15 +344,10 @@ class RootfsInstaller(
     }
 
     private fun normalizeTarPath(path: String): String {
-        val normalized = path
-            .replace('\\', '/')
-            .trim()
-            .trimStart('/')
-            .removePrefix("./")
-        if (normalized.isBlank()) return "."
-        require(!normalized.contains('\u0000')) { "Rootfs entry path contains invalid character" }
-        require(normalized.split('/').none { it == ".." }) { "Rootfs entry escapes target directory: $path" }
-        return normalized
+        require(!path.contains('\u0000')) { "Rootfs entry path contains invalid character" }
+        val segments = path.replace('\\', '/').trim().split('/').filter { it.isNotEmpty() && it != "." }
+        require(".." !in segments) { "Rootfs entry escapes target directory: $path" }
+        return segments.joinToString("/")
     }
 
     private fun ByteArray.string(offset: Int, length: Int): String {

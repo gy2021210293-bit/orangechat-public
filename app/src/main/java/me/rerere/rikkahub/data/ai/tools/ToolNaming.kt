@@ -6,6 +6,10 @@
 
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.uuid.Uuid
 
 /**
@@ -69,6 +73,65 @@ object ToolNaming {
             name.length > HEADER_LENGTH && name.startsWith(PLUGIN_PREFIX) ->
                 name.substring(HEADER_LENGTH)
             else -> name
+        }
+    }
+
+    /**
+     * 将内部英文工具名与入参映射为自然语言文案，用于折叠胶囊和极简时间线展示。
+     */
+    fun toNaturalSummary(toolName: String, arguments: JsonElement? = null): String {
+        val obj = runCatching { arguments?.jsonObject }.getOrNull()
+        fun arg(key: String): String? =
+            obj?.get(key)?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+        return when (toolName) {
+            "search_web" -> arg("query")?.let { q ->
+                val short = if (q.length > 18) q.take(18) + "…" else q
+                "联网搜索「$short」"
+            } ?: "联网搜索网页"
+
+            "scrape_web" -> "读取网页正文"
+            "get_time_info" -> "获取当前时间"
+
+            "memory_tool" -> when (arg("action")) {
+                "create" -> "记录一条新记忆"
+                "edit" -> "更新记忆内容"
+                "delete" -> "清理过期记忆"
+                else -> "检索过往记忆"
+            }
+
+            "clipboard_tool" -> when (arg("action")) {
+                "write" -> "写入剪贴板"
+                else -> "读取剪贴板"
+            }
+
+            "use_skill" -> arg("name")?.let { "加载技能 $it" } ?: "加载扩展技能"
+            "write_files", "zip_files" -> "生成文件打包"
+            "workspace_read_file" -> arg("path")?.let { "读取 ${it.substringAfterLast('/')}" } ?: "读取工作区文件"
+            "workspace_list_files" -> arg("path")?.let { "查看目录 $it" } ?: "查看工作区目录"
+            "workspace_search_files" -> arg("query")?.let { q ->
+                val short = if (q.length > 16) q.take(16) + "…" else q
+                "搜索工作区「$short」"
+            } ?: "搜索工作区文件"
+
+            "workspace_write_file" -> arg("path")?.let { "写入 ${it.substringAfterLast('/')}" } ?: "写入工作区文件"
+            "workspace_edit_file" -> arg("path")?.let { "修改 ${it.substringAfterLast('/')}" } ?: "修改工作区文件"
+            "workspace_shell" -> "运行工作区命令"
+            "workspace_delegate" -> "委派工作区子任务"
+            "get_ai_progress" -> "回顾近期动态"
+            "update_next_thought" -> "整理下一步思绪"
+            "get_gadgetbridge_data" -> "查看穿戴设备数据"
+            "autonomous_item_manage" -> "管理事项"
+            "post_notification" -> "发送提醒"
+            "generate_melody" -> "谱写灵动乐曲"
+            "netease_music" -> "检索音乐曲目"
+            "query_radio_history" -> "翻阅电台往期节目"
+            "generate_radio_audio" -> "录制电台节目"
+            "search_radio_music" -> "挑选电台配乐"
+            "text_to_speech" -> "生成语音消息"
+            "send_image" -> "发送图片"
+            "ask_user_question" -> "等待你的确认"
+            else -> toDisplayName(toolName).replace('_', ' ').replace('-', ' ')
         }
     }
 }

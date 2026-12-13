@@ -13,6 +13,7 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -28,6 +29,7 @@ class DesireBootReceiver : BroadcastReceiver(), KoinComponent {
 
     private val scheduler: DesireScheduler by inject()
     private val autonomousScheduler: AutonomousWakeScheduler by inject()
+    private val settingsStore: me.rerere.rikkahub.data.datastore.SettingsStore by inject()
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
@@ -40,6 +42,14 @@ class DesireBootReceiver : BroadcastReceiver(), KoinComponent {
                 val pendingResult = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
+                        runCatching {
+                            val aiSay = settingsStore.settingsFlowRaw.first().aiSaySetting
+                            if (aiSay.enabled && aiSay.mcpToken.isNotBlank() && aiSay.assistantId.isNotBlank()) {
+                                me.rerere.rikkahub.data.aisay.AiSayPollReceiver.schedule(context, aiSay.pollIntervalMinutes, reset = true)
+                            } else {
+                                me.rerere.rikkahub.data.aisay.AiSayPollReceiver.cancel(context)
+                            }
+                        }.onFailure { Log.e(TAG, "Error restoring AISay timers", it) }
                         scheduler.rescheduleAll()
                         autonomousScheduler.rescheduleAll()
                     } catch (e: Exception) {

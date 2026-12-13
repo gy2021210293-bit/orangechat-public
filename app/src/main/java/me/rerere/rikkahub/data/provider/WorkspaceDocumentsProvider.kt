@@ -10,6 +10,7 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
@@ -20,6 +21,7 @@ import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
 import me.rerere.workspace.WorkspaceManager
 import org.koin.java.KoinJavaComponent.getKoin
 import java.io.File
+import java.nio.file.Files
 
 /**
  * 通过 Storage Access Framework 暴露各 Workspace 的「files」区域，
@@ -73,6 +75,9 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
         )?.forEach { child ->
             includeFile(result, root, child)
         }
+        val resolver = context?.contentResolver
+        val uri = context?.let { DocumentsContract.buildChildDocumentsUri("${it.packageName}.workspace.documents", parentDocumentId) }
+        if (resolver != null && uri != null) result.setNotificationUri(resolver, uri)
         return result
     }
 
@@ -92,39 +97,114 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
         displayName: String,
     ): String {
         val (root, parent) = resolve(parentDocumentId)
-        val target = File(parent, displayName)
+        val target = uniqueChild(parent, displayName)
         if (mimeType == Document.MIME_TYPE_DIR) {
-            if (!target.mkdirs() && !target.isDirectory) {
-                error("Failed to create directory: $displayName")
-            }
+            Files.createDirectory(target.toPath())
         } else {
-            target.parentFile?.mkdirs()
-            if (!target.createNewFile() && !target.isFile) {
-                error("Failed to create file: $displayName")
-            }
+            Files.createFile(target.toPath())
         }
+        notifyChildrenChanged(parentDocumentId)
         return documentIdOf(root, target)
     }
 
     override fun deleteDocument(documentId: String) {
         val (_, file) = resolve(documentId)
-        if (!file.deleteRecursively()) {
-            error("Failed to delete: $documentId")
+        require('/' in documentId) { "Cannot delete a workspace root" }
+        Files.walk(file.toPath()).use { paths ->
+            paths.sorted(Comparator.reverseOrder()).forEach(Files::delete)
+        }
+        notifyChildrenChanged(documentId.substringBeforeLast('/'))
+    }
+
+    override fun copyDocument(sourceDocumentId: String, targetParentDocumentId: String): String {
+        val (source, targetRoot, destination) = transferPaths(sourceDocumentId, targetParentDocumentId)
+        val staging = Files.createTempDirectory(destination.parentFile!!.toPath(), ".copy-").toFile()
+        try {
+            val payload = File(staging, "payload")
+            copyTree(source, payload)
+            Files.move(payload.toPath(), destination.toPath())
+        } finally {
+            staging.deleteRecursively()
+        }
+        notifyChildrenChanged(targetParentDocumentId)
+        return documentIdOf(targetRoot, destination)
+    }
+
+    override fun moveDocument(
+        sourceDocumentId: String,
+        sourceParentDocumentId: String?,
+        targetParentDocumentId: String,
+    ): String {
+        val actualParent = sourceDocumentId.substringBeforeLast('/')
+        require(sourceParentDocumentId == null || sourceParentDocumentId == actualParent) {
+            "Source parent does not match document"
+        }
+        val (source, targetRoot, destination) = transferPaths(sourceDocumentId, targetParentDocumentId)
+        if (targetParentDocumentId == actualParent) return sourceDocumentId
+        Files.move(source.toPath(), destination.toPath())
+        notifyChildrenChanged(actualParent)
+        notifyChildrenChanged(targetParentDocumentId)
+        return documentIdOf(targetRoot, destination)
+    }
+
+    private fun transferPaths(sourceId: String, parentId: String): Triple<File, String, File> {
+        require('/' in sourceId) { "Cannot transfer a workspace root" }
+        val (_, source) = resolve(sourceId)
+        val (targetRoot, parent) = resolve(parentId)
+        require(source.exists() && !Files.isSymbolicLink(source.toPath())) { "Source is unavailable" }
+        require(!parent.canonicalFile.toPath().startsWith(source.canonicalFile.toPath())) {
+            "Cannot transfer a directory into itself"
+        }
+        return Triple(source, targetRoot, uniqueChild(parent, source.name))
+    }
+
+    private fun copyTree(source: File, destination: File) {
+        require(!Files.isSymbolicLink(source.toPath())) { "Cannot copy a symbolic link" }
+        if (source.isDirectory) {
+            Files.createDirectory(destination.toPath())
+            val children = source.listFiles() ?: error("Cannot read directory")
+            children.forEach { copyTree(it, File(destination, it.name)) }
+        } else {
+            require(source.isFile) { "Cannot copy a special file" }
+            Files.copy(source.toPath(), destination.toPath())
         }
     }
 
+    private fun uniqueChild(parent: File, name: String): File {
+        require(parent.isDirectory && name.isNotBlank() && name != "." && name != ".." &&
+            name.none { it == '/' || it == '\\' || it == '\u0000' }) { "Invalid destination name" }
+        val stem = name.substringBeforeLast('.', name)
+        val suffix = name.removePrefix(stem)
+        var candidate = File(parent, name)
+        var index = 1
+        while (Files.exists(candidate.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            candidate = File(parent, "$stem (${index++})$suffix")
+        }
+        return candidate
+    }
+
+    private fun notifyChildrenChanged(parentId: String) {
+        val context = context ?: return
+        val uri = DocumentsContract.buildChildDocumentsUri("${context.packageName}.workspace.documents", parentId)
+        context.contentResolver.notifyChange(uri, null)
+    }
+
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
-        return documentId.startsWith(parentDocumentId)
+        return documentId.startsWith("$parentDocumentId/")
     }
 
     private fun includeFile(cursor: MatrixCursor, root: String, file: File) {
-        if (!file.exists()) return
+        if (!file.exists() || Files.isSymbolicLink(file.toPath())) return
         var flags = 0
         if (file.isDirectory && file.canWrite()) {
             flags = flags or Document.FLAG_DIR_SUPPORTS_CREATE
         }
-        if (file.canWrite()) {
-            flags = flags or Document.FLAG_SUPPORTS_WRITE or Document.FLAG_SUPPORTS_DELETE
+        if (documentIdOf(root, file) != root) {
+            if (file.canRead()) flags = flags or Document.FLAG_SUPPORTS_COPY
+            if (file.canWrite()) {
+                flags = flags or Document.FLAG_SUPPORTS_WRITE or Document.FLAG_SUPPORTS_DELETE or
+                    Document.FLAG_SUPPORTS_MOVE
+            }
         }
         val mime = if (file.isDirectory) Document.MIME_TYPE_DIR else mimeOf(file)
         cursor.newRow().apply {
@@ -141,6 +221,9 @@ class WorkspaceDocumentsProvider : DocumentsProvider() {
     private fun resolve(documentId: String): Pair<String, File> {
         val root = documentId.substringBefore('/')
         val relative = documentId.substringAfter('/', "")
+        require(documentId == root || relative.split('/').none { it.isEmpty() || it == "." || it == ".." }) {
+            "Invalid document path"
+        }
         val filesDir = manager.filesDir(root)
         val target = if (relative.isBlank()) {
             filesDir

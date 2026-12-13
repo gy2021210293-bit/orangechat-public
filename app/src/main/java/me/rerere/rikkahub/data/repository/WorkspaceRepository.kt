@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -16,10 +16,17 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
-import me.rerere.rikkahub.utils.JsonInstant
+import me.rerere.rikkahub.data.model.normalizeWorkspaceStoragePath
+import me.rerere.rikkahub.data.model.sharedStorageRoot
+import me.rerere.rikkahub.data.model.workspaceStorageMounts
+import java.io.File
+import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalSessionManager
 import me.rerere.workspace.RootfsInstallProgress
 import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.WorkspaceCommandResult
+import me.rerere.workspace.WorkspaceBackgroundCommand
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.WorkspaceShellStatus
@@ -28,12 +35,79 @@ import java.io.InputStream
 import java.io.OutputStream
 import kotlin.uuid.Uuid
 
-class WorkspaceRepository(
+class WorkspaceRepository internal constructor(
     private val dao: WorkspaceDAO,
     private val manager: WorkspaceManager,
     private val rootfsInstaller: RootfsInstaller,
     private val settingsStore: SettingsStore,
+    private val terminalSessions: WorkspaceTerminalSessionManager,
 ) {
+    private val taskLock = Mutex()
+    private val tasks = mutableMapOf<String, MutableMap<String, WorkspaceBackgroundCommand>>()
+
+    suspend fun startBackground(id: String, command: String, cwd: String, mountPaths: List<String>): String {
+        val taskId = Uuid.random().toString()
+        try {
+            return withContext(Dispatchers.IO) {
+                taskLock.withLock {
+                    val workspace = dao.getById(id) ?: error("Workspace not found")
+                    check(workspace.shellStatus == WorkspaceShellStatus.READY.name) { "Workspace rootfs is not ready" }
+                    check(workspace.storageMountPaths().containsAll(mountPaths)) { "共享目录配置已更改，请重试" }
+                    val jobs = tasks.getOrPut(id) { linkedMapOf() }
+                    if (jobs.size >= 16) {
+                        jobs.entries.firstOrNull { it.value.exitCode != null }?.let { jobs.remove(it.key)?.close() }
+                    }
+                    check(jobs.size < 16) { "This workspace has too many running tasks" }
+                    jobs[taskId] = manager.startBackground(
+                        workspace.root, command, cwd, workspaceStorageMounts(mountPaths), workspace.shellCompatibilityMode,
+                    )
+                    taskId
+                }
+            }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                taskLock.withLock { tasks[id]?.remove(taskId)?.close() }
+            }
+            throw e
+        }
+    }
+
+    suspend fun backgroundTasks(id: String): List<Pair<String, Int?>> = withContext(Dispatchers.IO) {
+        taskLock.withLock {
+            tasks[id].orEmpty().map { (taskId, task) -> taskId to task.exitCode }.asReversed()
+        }
+    }
+
+    suspend fun backgroundOutput(id: String, task: String, offset: Long): Pair<ByteArray, Int?> =
+        withContext(Dispatchers.IO) {
+            taskLock.withLock {
+                val job = tasks[id]?.get(task) ?: error("Background task is unavailable in this workspace")
+                val exitCode = job.exitCode
+                job.readOutput(offset, 16_384) to exitCode
+            }
+        }
+
+    suspend fun stopBackground(id: String, task: String): Int? = withContext(Dispatchers.IO) {
+        taskLock.withLock {
+            val job = tasks[id]?.get(task) ?: error("Background task is unavailable in this workspace")
+            job.stop()
+            job.exitCode
+        }
+    }
+
+    private suspend fun closeBackground(id: String) = withContext(Dispatchers.IO) {
+        taskLock.withLock { tasks.remove(id)?.values?.forEach { it.close() } }
+    }
+
+    private suspend fun updateBackgroundConfiguration(id: String, update: suspend () -> Unit) {
+        withContext(Dispatchers.IO) {
+            taskLock.withLock {
+                update()
+                tasks.remove(id)?.values?.forEach { it.close() }
+            }
+        }
+    }
+
     fun listFlow(): Flow<List<WorkspaceEntity>> = dao.listFlow()
 
     suspend fun checkIntegrity() = withContext(Dispatchers.IO) {
@@ -42,6 +116,7 @@ class WorkspaceRepository(
             val dir = manager.workspaceDir(workspace.root)
             if (!dir.exists()) {
                 Log.w(TAG, "Workspace directory missing, removing record: id=${workspace.id}, root=${workspace.root}")
+                terminalSessions.closeWorkspace(workspace.root)
                 dao.deleteById(workspace.id)
                 cleanupAssistantReferences(workspace.id)
                 continue
@@ -57,6 +132,33 @@ class WorkspaceRepository(
     }
 
     suspend fun getById(id: String): WorkspaceEntity? = dao.getById(id)
+
+    suspend fun setShellCompatibilityMode(id: String, enabled: Boolean) {
+        val workspace = dao.getById(id) ?: return
+        terminalSessions.closeWorkspace(workspace.root)
+        updateBackgroundConfiguration(id) { dao.setShellCompatibilityMode(id, enabled) }
+    }
+
+    suspend fun addStorageMount(id: String, input: String) = withContext(Dispatchers.IO) {
+        val path = normalizeWorkspaceStoragePath(input, sharedStorageRoot())
+        workspaceStorageMounts(listOf(path))
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        terminalSessions.closeWorkspace(workspace.root)
+        updateBackgroundConfiguration(id) { dao.addStorageMount(id, path) }
+    }
+
+    suspend fun removeStorageMount(id: String, path: String) {
+        val workspace = dao.getById(id) ?: return
+        terminalSessions.closeWorkspace(workspace.root)
+        updateBackgroundConfiguration(id) { dao.removeStorageMount(id, path) }
+    }
+
+    suspend fun resolveRootfsFile(id: String, paths: List<String>, path: String): File =
+        withContext(Dispatchers.IO) {
+            val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+            check(workspace.storageMountPaths().containsAll(paths)) { "共享目录配置已更改，请重试" }
+            manager.resolveRootfsFile(workspace.root, path, workspaceStorageMounts(paths))
+        }
 
     suspend fun create(name: String): WorkspaceEntity {
         val id = Uuid.random().toString()
@@ -84,13 +186,7 @@ class WorkspaceRepository(
         require(!isNameTaken(finalName, excludeId = id)) {
             "Workspace name already exists: $finalName"
         }
-        dao.upsert(
-            workspace.copy(
-                name = finalName,
-                updatedAt = System.currentTimeMillis(),
-            )
-        )
-        return true
+        return dao.rename(id, finalName, System.currentTimeMillis()) > 0
     }
 
     /** 名字是否已被其他 workspace 占用（trim 后精确匹配，排除 [excludeId] 自身） */
@@ -100,15 +196,7 @@ class WorkspaceRepository(
     }
 
     suspend fun setToolApproval(id: String, toolName: String, needsApproval: Boolean): Boolean {
-        val workspace = dao.getById(id) ?: return false
-        val overrides = workspace.toolApprovalOverrides() + (toolName to needsApproval)
-        dao.upsert(
-            workspace.copy(
-                toolApprovals = JsonInstant.encodeToString(overrides),
-                updatedAt = System.currentTimeMillis(),
-            )
-        )
-        return true
+        return dao.setToolApproval(id, toolName, needsApproval, System.currentTimeMillis())
     }
 
     suspend fun installRootfs(
@@ -119,7 +207,9 @@ class WorkspaceRepository(
         val workspace = dao.getById(id) ?: return false
         updateShellState(workspace, WorkspaceShellStatus.INSTALLING.name)
         try {
+            terminalSessions.closeWorkspace(workspace.root)
             // runInterruptible 让协程取消转成线程中断, 打断 install 内阻塞的下载/解压循环
+            closeBackground(id)
             runInterruptible(Dispatchers.IO) {
                 rootfsInstaller.install(workspace.root, url, onProgress)
             }
@@ -233,18 +323,25 @@ class WorkspaceRepository(
         cwd: String = "",
         timeoutMillis: Long = WorkspaceManager.DEFAULT_COMMAND_TIMEOUT_MS,
         stdin: ByteArray? = null,
+        mountPaths: List<String> = emptyList(),
     ): WorkspaceCommandResult {
         val workspace = dao.getById(id) ?: error("Workspace not found: $id")
         // runInterruptible 让协程取消转化为线程中断，从而打断阻塞的 Process.waitFor 并杀掉进程
         return runInterruptible(Dispatchers.IO) {
             manager.ensureWorkspace(workspace.root)
-            manager.executeCommand(workspace.root, command, cwd, timeoutMillis, stdin)
+            check(workspace.storageMountPaths().containsAll(mountPaths)) { "共享目录配置已更改，请重试" }
+            manager.executeCommand(
+                workspace.root, command, cwd, timeoutMillis, stdin,
+                bindMounts = workspaceStorageMounts(mountPaths),
+                shellCompatibilityMode = workspace.shellCompatibilityMode,
+            )
         }
     }
 
     suspend fun delete(id: String): Boolean {
         val workspace = dao.getById(id) ?: return false
-        dao.deleteById(id)
+        updateBackgroundConfiguration(id) { dao.deleteById(id) }
+        terminalSessions.closeWorkspace(workspace.root)
         withContext(Dispatchers.IO) {
             manager.deleteWorkspace(workspace.root)
         }

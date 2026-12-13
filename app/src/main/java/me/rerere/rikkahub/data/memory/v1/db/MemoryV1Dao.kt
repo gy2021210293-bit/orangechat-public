@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface MemoryV1Dao {
 
+
     // --- Memory Cards ---
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -194,7 +195,7 @@ interface MemoryV1Dao {
     @Query("SELECT * FROM memory_consolidation_runs WHERE owner_type = :ownerType AND owner_id = :ownerId AND status = 'PENDING' ORDER BY memory_date ASC")
     suspend fun getPendingRuns(ownerType: String, ownerId: String): List<MemoryConsolidationRunEntity>
 
-    @Query("SELECT * FROM memory_consolidation_runs WHERE owner_type = :ownerType AND owner_id = :ownerId AND status = 'FAILED' AND attempt_count < :maxAttempts ORDER BY memory_date ASC")
+    @Query("SELECT * FROM memory_consolidation_runs WHERE owner_type = :ownerType AND owner_id = :ownerId AND status = 'FAILED' AND attempt_count < :maxAttempts AND COALESCE(error_code, '') != 'STEP_RETRY_EXHAUSTED' ORDER BY memory_date ASC")
     suspend fun getFailedRuns(ownerType: String, ownerId: String, maxAttempts: Int): List<MemoryConsolidationRunEntity>
 
     @Query("DELETE FROM memory_daily_notes WHERE owner_id = :ownerId AND memory_date = :memoryDate")
@@ -261,7 +262,7 @@ interface MemoryV1Dao {
     @Query("SELECT * FROM memory_timelines WHERE owner_type = :ownerType AND owner_id = :ownerId AND status = :status ORDER BY updated_at DESC")
     suspend fun getTimelinesByStatus(ownerType: String, ownerId: String, status: String): List<MemoryTimelineEntity>
 
-    @Query("SELECT * FROM memory_timelines WHERE owner_type = :ownerType AND owner_id = :ownerId AND title = :title LIMIT 1")
+    @Query("SELECT * FROM memory_timelines WHERE owner_type = :ownerType AND owner_id = :ownerId AND title = :title AND status = 'ACTIVE' LIMIT 1")
     suspend fun getTimelineByTitle(ownerType: String, ownerId: String, title: String): MemoryTimelineEntity?
 
     @Query("SELECT * FROM memory_timelines WHERE owner_type = :ownerType AND owner_id = :ownerId ORDER BY updated_at DESC")

@@ -31,10 +31,14 @@ private const val TIMESTAMP_KEY = "timestamp"
 private const val MAX_TASK_NAME_LENGTH = 80
 
 fun isSupportedDailyCheckinAction(action: String): Boolean = action in setOf(
-    "habit_checkin", "habit_create", "todo_add", "todo_complete", "todo_reopen", "life_event_log",
+    "habit_checkin", "habit_create", "habit_undo", "habit_delete",
+    "todo_add", "todo_complete", "todo_reopen", "todo_delete", "todo_clear_completed",
+    "life_event_log", "life_event_delete",
 )
 
 fun isSupportedPluginAction(pluginId: String, action: String): Boolean = when (pluginId) {
+    CALENDAR_DAY_EVENT_SOURCE -> action == "calendar_day"
+    "orangechat.insight" -> action == "insight_publish"
     DAILY_CHECKIN_PLUGIN_ID -> isSupportedDailyCheckinAction(action)
     STAR_GARDEN_PLUGIN_ID -> action in setOf(
         "focus_start", "focus_pause", "focus_resume", "focus_stop", "focus_reward",
@@ -46,6 +50,7 @@ fun isSupportedPluginAction(pluginId: String, action: String): Boolean = when (p
 enum class PluginEventActor {
     USER,
     ASSISTANT,
+    SYSTEM,
 }
 
 data class PluginOperationEvent(
@@ -57,18 +62,32 @@ data class PluginOperationEvent(
     val timestamp: Long = System.currentTimeMillis(),
 )
 
-fun PluginOperationEvent.toMessageNode(): MessageNode {
-    val safeTaskName = taskName.trim().replace(Regex("[\\r\\n]+"), " ")
-        .take(MAX_TASK_NAME_LENGTH)
-        .ifBlank { "习惯" }
-    val actorText = if (actor == PluginEventActor.USER) "你" else "助手"
+private fun PluginOperationEvent.normalizedTaskName(): String {
+    val cleaned = taskName.trim().replace(Regex("[\\r\\n]+"), " ")
+    if (pluginId == CALENDAR_DAY_EVENT_SOURCE) return cleaned
+    return cleaned.take(MAX_TASK_NAME_LENGTH).ifBlank { "习惯" }
+}
+
+fun PluginOperationEvent.toDisplayText(assistantName: String = "助手"): String {
+    if (pluginId == "orangechat.insight" && action == "insight_publish") {
+        return "今日见闻：发现 ${taskName.substringBefore('|')} 条新话题"
+    }
+    val safeTaskName = normalizedTaskName()
+    if (pluginId == CALENDAR_DAY_EVENT_SOURCE && action == "calendar_day") return "台历 · $safeTaskName"
+    val effectiveAssistantName = assistantName.trim().ifEmpty { "助手" }
+    val actorText = if (actor == PluginEventActor.USER) "你" else effectiveAssistantName
     val verb = when (action) {
         "habit_checkin" -> "打卡了"
         "habit_create" -> "创建了习惯"
         "todo_add" -> "添加了待办"
         "todo_complete" -> "完成了待办"
         "todo_reopen" -> "恢复了待办"
+        "habit_undo" -> "撤销了打卡"
+        "habit_delete" -> "删除了习惯"
+        "todo_delete" -> "删除了待办"
+        "todo_clear_completed" -> "清空了"
         "life_event_log" -> "记录了生活足迹"
+        "life_event_delete" -> "删除了生活足迹"
         "focus_start" -> "开始了专注"
         "focus_pause" -> "暂停了专注"
         "focus_resume" -> "继续了专注"
@@ -82,11 +101,21 @@ fun PluginOperationEvent.toMessageNode(): MessageNode {
         "wish_remove" -> "删除了星愿"
         else -> error("Unsupported plugin event action: $action")
     }
-    val displayText = when (action) {
+    return when (action) {
         "focus_reward" -> "${actorText}完成专注「$safeTaskName」，获得 1 颗星"
         "task_complete" -> "${actorText}完成了委托「$safeTaskName」，获得 1 颗星"
         else -> "$actorText$verb「$safeTaskName」"
     }
+}
+
+fun PluginOperationEvent.toMessageNode(): MessageNode {
+    val safeTaskName = normalizedTaskName()
+    val actorText = when (actor) {
+        PluginEventActor.USER -> "你"
+        PluginEventActor.ASSISTANT -> "助手"
+        PluginEventActor.SYSTEM -> "系统"
+    }
+    val displayText = toDisplayText("助手")
     return MessageNode.of(createPluginOperationEventMessage(this, safeTaskName, actorText, displayText))
 }
 
@@ -130,6 +159,29 @@ fun UIMessagePart.Text.pluginOperationEventIdOrNull(): String? {
     val metadata = metadata ?: return null
     if (metadata[EVENT_TYPE_KEY]?.jsonPrimitive?.contentOrNull != PLUGIN_EVENT_TYPE) return null
     return metadata[EVENT_ID_KEY]?.jsonPrimitive?.contentOrNull
+}
+
+/** Keep stored plugin events as SYSTEM messages; expose their facts only in model request history. */
+fun UIMessage.isExpiredInsightEvent(days: Int): Boolean {
+    val part = parts.singleOrNull() as? UIMessagePart.Text ?: return false
+    if (part.metadata?.get(PLUGIN_ID_KEY)?.jsonPrimitive?.contentOrNull != "orangechat.insight") return false
+    val timestamp = part.metadata?.get(TIMESTAMP_KEY)?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: return false
+    return System.currentTimeMillis() - timestamp >= days * 86_400_000L
+}
+
+private fun UIMessage.isWakeNotification(): Boolean =
+    metadata?.get("aisay_wake_notification")?.toString()?.trim('"') == "true" ||
+    metadata?.get("autonomous_wake_notification")?.toString()?.trim('"') == "true"
+
+fun List<UIMessage>.withPluginOperationEventsInContext(): List<UIMessage> = filterNot { it.isExpiredInsightEvent(3) }.map { message ->
+    val pluginEvent = (message.parts.singleOrNull() as? UIMessagePart.Text)
+        ?.pluginOperationEventDisplayTextOrNull() != null
+    val wakeEvent = message.isWakeNotification()
+    if (message.role == MessageRole.SYSTEM && (pluginEvent || wakeEvent)) {
+        message.copy(role = MessageRole.USER)
+    } else {
+        message
+    }
 }
 
 fun UIMessagePart.Tool.pluginOperationEvents(): List<PluginOperationEvent> {

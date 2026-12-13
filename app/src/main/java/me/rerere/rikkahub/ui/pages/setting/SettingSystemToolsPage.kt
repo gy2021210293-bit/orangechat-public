@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -10,6 +10,11 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -164,6 +169,8 @@ fun SettingSystemToolsPage(vm: SettingVM = koinViewModel()) {
     )
     val calendarPermissionState = rememberPermissionState(permissions = setOf(PermissionReadCalendar))
     var dynamicContextPreview by remember { mutableStateOf<String?>(null) }
+    var previewAssistantMenu by remember { mutableStateOf(false) }
+    var previewAssistantName by remember { mutableStateOf("") }
 
     // 保活开关状态
     var keepAliveEnabled by remember(settings) {
@@ -231,7 +238,7 @@ fun SettingSystemToolsPage(vm: SettingVM = koinViewModel()) {
                 }
             }
 
-            item {
+            item(key = "dynamic-context-${systemToolsSetting.dynamicContextEnabled}") {
                 CardGroup(
                     title = { Text("动态环境感知") },
                     modifier = Modifier.padding(horizontal = 8.dp)
@@ -267,7 +274,7 @@ fun SettingSystemToolsPage(vm: SettingVM = koinViewModel()) {
                         )
                         item(
                             headlineContent = { Text("设备状态") },
-                            supportingContent = { Text("屏幕、电量和最后一次充电变化") },
+                            supportingContent = { Text("显示屏幕亮灭和锁定状态") },
                             trailingContent = {
                                 Switch(
                                     checked = systemToolsSetting.dynamicContextDevice,
@@ -317,7 +324,7 @@ fun SettingSystemToolsPage(vm: SettingVM = koinViewModel()) {
                         )
                         item(
                             headlineContent = { Text("网络状态") },
-                            supportingContent = { Text("当前网络类型和最后一次网络切换") },
+                            supportingContent = { Text("当前网络类型") },
                             trailingContent = {
                                 Switch(
                                     checked = systemToolsSetting.dynamicContextNetwork,
@@ -345,8 +352,8 @@ fun SettingSystemToolsPage(vm: SettingVM = koinViewModel()) {
                             }
                         )
                         item(
-                            headlineContent = { Text("未来24小时日历") },
-                            supportingContent = { Text("最多5项，只包含标题和时间") },
+                            headlineContent = { Text("当前与临近日程") },
+                            supportingContent = { Text("当前事项与未来 30 分钟内最近一项，按助手设置附上回复节奏") },
                             trailingContent = {
                                 Switch(
                                     checked = systemToolsSetting.dynamicContextCalendar,
@@ -363,14 +370,30 @@ fun SettingSystemToolsPage(vm: SettingVM = koinViewModel()) {
                         )
                         item(
                             headlineContent = { Text("预览注入内容") },
-                            supportingContent = { Text("查看当前实际会发送给模型的动态上下文") },
-                            onClick = {
-                                coroutineScope.launch {
-                                    dynamicContextPreview = dynamicContextProvider.build(
-                                        settings.copy(systemToolsSetting = systemToolsSetting)
-                                    ).ifBlank { "当前没有可注入的动态环境信息。" }
+                            supportingContent = {
+                                Text("选择助手，查看桌面观察、手机状态、日程和回复节奏")
+                                DropdownMenu(
+                                    expanded = previewAssistantMenu,
+                                    onDismissRequest = { previewAssistantMenu = false },
+                                ) {
+                                    settings.assistants.forEach { assistant ->
+                                        DropdownMenuItem(
+                                            text = { Text(assistant.name.ifBlank { "未命名助手" }) },
+                                            onClick = {
+                                                previewAssistantMenu = false
+                                                previewAssistantName = assistant.name.ifBlank { "未命名助手" }
+                                                coroutineScope.launch {
+                                                    dynamicContextPreview = dynamicContextProvider.buildPreview(
+                                                        settings.copy(systemToolsSetting = systemToolsSetting),
+                                                        assistant,
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
                                 }
-                            }
+                            },
+                            onClick = { previewAssistantMenu = true },
                         )
                         if (systemToolsSetting.dynamicContextApps && !SystemTools.hasAppUsagePermission(context)) {
                             item(
@@ -1560,10 +1583,10 @@ fun SettingSystemToolsPage(vm: SettingVM = koinViewModel()) {
     dynamicContextPreview?.let { preview ->
         AlertDialog(
             onDismissRequest = { dynamicContextPreview = null },
-            title = { Text("动态环境上下文预览") },
+            title = { Text("上下文预览 · $previewAssistantName") },
             text = {
-                SelectionContainer {
-                    Text(preview)
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    SelectionContainer { Text(preview) }
                 }
             },
             confirmButton = {

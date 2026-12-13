@@ -61,7 +61,6 @@ val viewModelModule = module {
         AssistantDetailVM(
             id = it.get(),
             settingsStore = get(),
-            memoryRepository = get(),
             filesManager = get(),
             skillManager = get(),
             workspaceRepository = get(),
@@ -104,7 +103,7 @@ val viewModelModule = module {
             repository = get(),
             settingsStore = get(),
             embeddingService = getOrNull(),
-            consolidationService = getOrNull(),
+            manualConsolidation = get(),
         )
     }
 }

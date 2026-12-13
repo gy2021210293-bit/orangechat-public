@@ -12,6 +12,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Looper
 import android.util.Log
+import android.widget.Toast
+import me.rerere.rikkahub.data.sync.LocalBackup
 import me.rerere.rikkahub.plugin.webview.PluginWebViewPool
 import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.runtime.Composer
@@ -43,7 +45,11 @@ import me.rerere.rikkahub.di.dataSourceModule
 import me.rerere.rikkahub.di.repositoryModule
 import me.rerere.rikkahub.di.viewModelModule
 import me.rerere.rikkahub.plugin.di.pluginModule
+import me.rerere.rikkahub.data.checkin.DailyCheckinReminder
+import me.rerere.rikkahub.data.checkin.DailyCheckinRepository
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.period.PeriodReminder
+import me.rerere.rikkahub.data.period.PeriodRepository
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.service.DailySummaryService
@@ -83,11 +89,28 @@ class RikkaHubApp : Application() {
     override fun onCreate() {
         super.onCreate()
         INSTANCE = this
+        val localRestore = LocalBackup.applyPending(this)
+        if (localRestore != null) {
+            val message = if (localRestore) R.string.backup_page_restore_success
+            else R.string.backup_page_local_restore_rolled_back
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        }
         startKoin {
             androidLogger()
             androidContext(this@RikkaHubApp)
             workManagerFactory()
             modules(appModule, viewModelModule, dataSourceModule, repositoryModule, pluginModule)
+        }
+        get<AppScope>().launch(Dispatchers.IO) {
+            LocalBackup.cleanCompletedRestore(this@RikkaHubApp)
+            if (localRestore == true) {
+                runCatching {
+                    val checkin = get<DailyCheckinRepository>().load()
+                    DailyCheckinReminder.schedule(this@RikkaHubApp, checkin.settings)
+                    val period = get<PeriodRepository>().load()
+                    PeriodReminder.schedule(this@RikkaHubApp, period)
+                }.onFailure { Log.e(TAG, "Could not restore reminder schedules", it) }
+            }
         }
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)
@@ -107,6 +130,7 @@ class RikkaHubApp : Application() {
                 .build()
         }
         this.createNotificationChannel()
+        me.rerere.rikkahub.data.insight.InsightCollectionWorker.schedule(this)
 
         // 预热 ChatService 单例: 强制在主线程(Application.onCreate 由 Android 保证
         // 在主线程执行, 且先于同一进程内任何 Service/BroadcastReceiver/Activity 回调)
@@ -119,6 +143,7 @@ class RikkaHubApp : Application() {
         // 后续入口(主动消息/语音通话/WebServer/新功能)拿到的都是已在主线程建好的现成单例。
         // 必须放在 startWebServerIfEnabled() 之前, 因为后者会间接触发 WebServerManager
         // -> chatService 解析链。
+        get<me.rerere.rikkahub.data.service.DynamicContextProvider>().startStackChanActivity()
         runCatching { get<ChatService>() }.onFailure { e ->
             android.util.Log.e(TAG, "Failed to pre-warm ChatService singleton", e)
         }
@@ -146,6 +171,10 @@ class RikkaHubApp : Application() {
 
         // Reschedule Desire heartbeat ticks if enabled
         rescheduleDesireTicksIfEnabled()
+
+        // Reschedule AISay poll alarm if enabled
+        rescheduleAiSayPollIfEnabled()
+        me.rerere.rikkahub.data.aisay.startAiSayForegroundCheck(this, get<AppScope>(), get<SettingsStore>())
 
         // Reschedule Supabase sync alarm if enabled
         rescheduleSupabaseSyncIfEnabled()
@@ -249,6 +278,21 @@ class RikkaHubApp : Application() {
                 }
             }.onFailure {
                 Log.e(TAG, "rescheduleProactiveMessageIfEnabled failed", it)
+            }
+        }
+    }
+
+    private fun rescheduleAiSayPollIfEnabled() {
+        get<AppScope>().launch {
+            runCatching {
+                val settings = get<SettingsStore>().settingsFlowRaw.first()
+                val aiSay = settings.aiSaySetting
+                if (aiSay.enabled && aiSay.mcpToken.isNotBlank() && aiSay.assistantId.isNotBlank()) {
+                    me.rerere.rikkahub.data.aisay.AiSayPollReceiver.schedule(this@RikkaHubApp, aiSay.pollIntervalMinutes)
+                    Log.i(TAG, "Rescheduled AISay poll alarm on app start ($aiSay.pollIntervalMinutes}m)")
+                }
+            }.onFailure {
+                Log.e(TAG, "rescheduleAiSayPollIfEnabled failed", it)
             }
         }
     }

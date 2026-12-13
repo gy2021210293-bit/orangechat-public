@@ -15,8 +15,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import me.rerere.rikkahub.data.ai.ChatModelSelection
 import me.rerere.rikkahub.data.model.Conversation
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.uuid.Uuid
 
 private const val TAG = "ConversationSession"
@@ -36,9 +38,12 @@ class ConversationSession(
 
     // 处理状态（如 OCR 识别中）
     val processingStatus = MutableStateFlow<String?>(null)
+    internal val chatModelSelection = MutableStateFlow<ChatModelSelection?>(null)
 
     // 生成任务（内聚在 session 中）
     private val _generationJob = MutableStateFlow<Job?>(null)
+    private var autonomousGenerationJob: Job? = null
+    private val stopAutonomousAfterCurrentStep = AtomicBoolean(false)
     val generationJob: StateFlow<Job?> = _generationJob.asStateFlow()
     val isGenerating: Boolean get() = _generationJob.value?.isActive == true
     val isInUse: Boolean get() = refCount.get() > 0 || isGenerating
@@ -55,6 +60,9 @@ class ConversationSession(
      * 避免辅助任务（标题/建议/语音反馈）因为长时间持锁而互相卡住。
      */
     val saveMutex = Mutex()
+
+    // Keep overlapping user sends ordered through persistence and generation ownership transfer.
+    val messageSendMutex = Mutex()
 
     // 空闲检查任务
     private var idleCheckJob: Job? = null
@@ -90,15 +98,28 @@ class ConversationSession(
     }
 
     fun setJob(job: Job?) {
-        _generationJob.value?.cancel()
-        _generationJob.value = job
-        job?.invokeOnCompletion {
-            // 被抢占的旧任务可能晚于新任务结束，只能清理自己登记的引用。
-            if (_generationJob.value === job) {
-                _generationJob.value = null
+        synchronized(claimLock) {
+            val previous = _generationJob.value
+            if (previous !== job) {
+                autonomousGenerationJob = null
+                stopAutonomousAfterCurrentStep.set(false)
+                previous?.cancel()
             }
-            if (refCount.get() <= 0) {
-                scheduleIdleCheck()
+            _generationJob.value = job
+            job?.invokeOnCompletion {
+                synchronized(claimLock) {
+                    // 被抢占的旧任务可能晚于新任务结束，只能清理自己登记的引用。
+                    if (_generationJob.value === job) {
+                        _generationJob.value = null
+                    }
+                    if (autonomousGenerationJob === job) {
+                        autonomousGenerationJob = null
+                        stopAutonomousAfterCurrentStep.set(false)
+                    }
+                }
+                if (refCount.get() <= 0) {
+                    scheduleIdleCheck()
+                }
             }
         }
     }
@@ -124,6 +145,24 @@ class ConversationSession(
         setJob(newJob)
         true
     }
+
+    fun tryClaimAutonomousGeneration(newJob: Job): Boolean = synchronized(claimLock) {
+        if (isGenerating) return@synchronized false
+        setJob(newJob)
+        autonomousGenerationJob = newJob
+        stopAutonomousAfterCurrentStep.set(false)
+        true
+    }
+
+    fun requestStopAfterCurrentAutonomousStep(): Job? = synchronized(claimLock) {
+        val job = _generationJob.value
+        if (job == null || job !== autonomousGenerationJob || !job.isActive) return@synchronized null
+        stopAutonomousAfterCurrentStep.set(true)
+        job
+    }
+
+    fun shouldStopAutonomousAfterCurrentStep(job: Job): Boolean =
+        synchronized(claimLock) { autonomousGenerationJob === job && stopAutonomousAfterCurrentStep.get() }
 
     private fun scheduleIdleCheck() {
         idleCheckJob?.cancel()

@@ -1,4 +1,4 @@
-/*
+﻿/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -33,6 +33,30 @@ import me.rerere.rikkahub.data.datastore.getCurrentChatModel
 import java.time.LocalDate
 
 private const val TAG = "DailyDiscoveryService"
+private const val MIN_DISCOVERY_DURATION_MS = 90_000L
+private const val MIN_COVER_POPULARITY = 70.0
+
+private val accompanimentMarkers = Regex(
+    "伴奏|卡拉OK|消音版|无人声|\\b(karaoke|backing track|minus one|instrumental version|instrumental mix)\\b",
+    RegexOption.IGNORE_CASE,
+)
+private val clipMarkers = Regex(
+    "切片|片段|试听|预告|副歌版|截取|精华版|\\b(clip|snippet|preview|short version)\\b",
+    RegexOption.IGNORE_CASE,
+)
+private val coverMarkers = Regex(
+    """翻唱|[（(\[【]\s*cover\s*[)）\]】]|[-–—]\s*cover\b|\bcover\s+(?:by|version)\b|^cover\s*[:：-]""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun isDiscoveryQualitySong(song: NeteaseSong): Boolean {
+    if (song.durationMs != null && song.durationMs > 0 && song.durationMs < MIN_DISCOVERY_DURATION_MS) return false
+    val titleAndAlbum = "${song.name} ${song.album}"
+    return !accompanimentMarkers.containsMatchIn(titleAndAlbum) && !clipMarkers.containsMatchIn(titleAndAlbum)
+}
+
+internal fun isDiscoveryCover(song: NeteaseSong): Boolean =
+    coverMarkers.containsMatchIn("${song.name} ${song.album}")
 
 @Serializable
 private data class LlmCurateResponse(
@@ -110,19 +134,66 @@ class DailyDiscoveryService(
                 excludedSongIds.addAll(songs.map { it.id })
             }
         }
-        val recentEvents = musicDao.getRecentEvents(assistantId, limit = 200)
-        excludedSongIds.addAll(recentEvents.map { it.songId })
+        val recentEvents = musicDao.getRecentEvents(assistantId, limit = 500)
+        val qualifiedListening = recentEvents.filter { it.eventType == "qualified_listen" }
+        excludedSongIds.addAll(qualifiedListening.map { it.songId })
         val feedbacks = musicDao.getFeedbacks(assistantId, limit = 300)
         feedbacks.filter { it.action in listOf("less", "dislike") }.forEach {
             excludedSongIds.add(it.songId)
         }
 
-        // 2. 提取正向画像 Seeds
+        // 2. 提取正向画像 Seeds（歌曲种子 + 歌手种子）
+        val negativeSongIds = feedbacks.filter { it.action in listOf("less", "dislike") }.map { it.songId }.toSet()
+
+        // 2.1 网易云【我喜欢的音乐】
+        val neteaseLikedIds = runCatching { musicClient.getLikedSongIds() }.getOrDefault(emptySet())
+            .filterNot { it in negativeSongIds }
+
+        // 2.2 本地反馈过的喜欢/更多此类歌曲
+        val localLikedSongIds = feedbacks.filter { it.action in listOf("like", "more") }
+            .map { it.songId }
+            .filterNot { it in negativeSongIds }
+
+        // 2.3 只把实际听过大部分的记录视为正向画像；旧 play/finish 事件无法证明收听时长
+        val topPlayedSongIds = qualifiedListening
+            .groupingBy { it.songId }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+            .filterNot { it in negativeSongIds }
+
+        // 均衡抽样与动态采样（解决饥饿效应与结果固化问题，目标 4 首种子歌曲）
+        val selectedSeeds = mutableListOf<Long>()
+        // a. 网易云喜欢：若有，从较新的前 30 首中随机抽取 2 首（保证每日/每次换一批的新鲜感）
+        if (neteaseLikedIds.isNotEmpty()) {
+            selectedSeeds.addAll(neteaseLikedIds.take(30).shuffled().take(2))
+        }
+        // b. 本地喜欢：若有，随机抽 1 首
+        if (localLikedSongIds.isNotEmpty()) {
+            selectedSeeds.addAll(localLikedSongIds.distinct().shuffled().take(1))
+        }
+        // c. 高频常听：若有，从 Top 10 中随机抽取 1 首
+        if (topPlayedSongIds.isNotEmpty()) {
+            val remainTop = topPlayedSongIds.take(10).filterNot { it in selectedSeeds }.shuffled()
+            selectedSeeds.addAll(remainTop.take(1))
+        }
+        // d. 若仍不足 4 首，从所有候选池打乱后依序补齐至 4 首
+        val allValidPool = (neteaseLikedIds.take(50).shuffled() + localLikedSongIds.shuffled() + topPlayedSongIds.shuffled()).distinct()
+        for (id in allValidPool) {
+            if (selectedSeeds.size >= 4) break
+            if (id !in selectedSeeds) {
+                selectedSeeds.add(id)
+            }
+        }
+        val seedSongIds = selectedSeeds
+
+        // 2.4 正向歌手种子（用于副轨探索，约 30% 比例）
         val positiveArtists = mutableListOf<String>()
         feedbacks.filter { it.action in listOf("like", "more") }.forEach {
             if (it.songArtist.isNotBlank()) positiveArtists.add(it.songArtist)
         }
-        val playCountsByArtist = recentEvents
+        val playCountsByArtist = qualifiedListening
             .filter { it.songArtist.isNotBlank() }
             .groupingBy { it.songArtist }
             .eachCount()
@@ -131,36 +202,74 @@ class DailyDiscoveryService(
             .map { it.key }
         positiveArtists.addAll(playCountsByArtist)
 
-        val searchQueries = mutableListOf<String>()
-        searchQueries.addAll(positiveArtists.distinct().take(3))
-        if (searchQueries.isEmpty()) {
-            searchQueries.addAll(listOf("治愈", "纯音乐", "周杰伦", "轻音乐", "民谣"))
+        val explorationQueries = positiveArtists.distinct().take(2).toMutableList()
+        if (explorationQueries.isEmpty()) {
+            explorationQueries.addAll(listOf("治愈", "纯音乐", "周杰伦", "轻音乐", "民谣"))
         }
 
-        // 3. 多查询外扩搜索
-        val rawCandidates = mutableListOf<NeteaseSong>()
-        for (query in searchQueries.take(4)) {
-            val res = runCatching { musicClient.searchSongs(query, limit = 15) }.getOrNull().orEmpty()
-            rawCandidates.addAll(res)
+        // 3. 双轨候选召回与配额隔离（主轨 70% 约 28 首 + 副轨 30% 约 12 首）
+        // 3.1 主轨：以歌推歌（并发请求网易云相似歌曲 simiSong）
+        val primaryRaw = if (seedSongIds.isNotEmpty()) {
+            coroutineScope {
+                seedSongIds.map { songId ->
+                    async {
+                        runCatching { musicClient.getSimilarSongs(songId) }.getOrNull().orEmpty()
+                    }
+                }.awaitAll().flatten()
+            }
+        } else emptyList()
+
+        // 3.2 副轨：偏好歌手/流派关键词探索
+        val exploreRaw = mutableListOf<NeteaseSong>()
+        for (query in explorationQueries) {
+            val res = runCatching { musicClient.searchSongs(query, limit = 12) }.getOrNull().orEmpty()
+            exploreRaw.addAll(res)
         }
 
-        // 4. 去重与歌手多样性约束（单歌手最多 2 首）
-        val deduped = mutableListOf<NeteaseSong>()
+        // 4. 双轨独立去重与配额隔离约束，避免副轨被主轨挤出
         val seenSongIds = mutableSetOf<Long>()
         val artistCounts = mutableMapOf<String, Int>()
 
-        for (song in rawCandidates) {
-            if (song.id in excludedSongIds) continue
-            if (!seenSongIds.add(song.id)) continue
-            val artistKey = song.artists.split("/", ",", "&", " ").firstOrNull()?.trim() ?: song.artists
-            val currentCount = artistCounts.getOrDefault(artistKey, 0)
-            if (currentCount >= 2) continue
-            artistCounts[artistKey] = currentCount + 1
-            deduped.add(song)
+        fun filterAndDedup(songs: List<NeteaseSong>, quota: Int): List<NeteaseSong> {
+            val result = mutableListOf<NeteaseSong>()
+            for (song in songs) {
+                if (result.size >= quota) break
+                if (song.id in excludedSongIds) continue
+                if (!seenSongIds.add(song.id)) continue
+                val artistKey = song.artists.split("/", ",", "&", " ").firstOrNull()?.trim() ?: song.artists
+                val currentCount = artistCounts.getOrDefault(artistKey, 0)
+                if (currentCount >= 2) continue
+                artistCounts[artistKey] = currentCount + 1
+                result.add(song)
+            }
+            return result
         }
 
+        val regularPrimary = primaryRaw.filter { isDiscoveryQualitySong(it) && !isDiscoveryCover(it) }
+        val regularExplore = exploreRaw.filter { isDiscoveryQualitySong(it) && !isDiscoveryCover(it) }
+        val primaryCandidates = filterAndDedup(regularPrimary, quota = 28)
+        val exploreCandidates = filterAndDedup(regularExplore, quota = 11)
+
+        // 兜底补齐：优先完整歌曲，仅给有热度证据的翻唱留最多一个位置
+        val combinedCandidates = (primaryCandidates + exploreCandidates).toMutableList()
+        if (combinedCandidates.size < 39) {
+            val fillPrimary = filterAndDedup(regularPrimary, quota = 39 - combinedCandidates.size)
+            combinedCandidates.addAll(fillPrimary)
+        }
+        if (combinedCandidates.size < 39) {
+            val fillExplore = filterAndDedup(regularExplore, quota = 39 - combinedCandidates.size)
+            combinedCandidates.addAll(fillExplore)
+        }
+        val popularCover = (primaryRaw + exploreRaw)
+            .asSequence()
+            .filter { isDiscoveryQualitySong(it) && isDiscoveryCover(it) }
+            .filter { (it.popularity ?: 0.0) >= MIN_COVER_POPULARITY }
+            .sortedByDescending { it.popularity }
+            .let { filterAndDedup(it.toList(), quota = 1) }
+        combinedCandidates.addAll(popularCover)
+
         // 5. 可播性验证（并发验证候选）
-        val candidatesToCheck = deduped.take(40)
+        val candidatesToCheck = combinedCandidates.shuffled().take(40)
         val playableCandidates = coroutineScope {
             candidatesToCheck.map { song ->
                 async {
@@ -265,6 +374,7 @@ class DailyDiscoveryService(
             appendLine("2. 为挑选出的每首歌提供一句短推荐理由（15-40字，温和真诚，从曲风、氛围、节奏或情感契合度说明为什么推荐）；")
             appendLine("3. 为每首歌选择一个推荐标签，只能从以下标签中选择：[\"稳准\", \"心动\", \"陪伴\", \"常听流派\", \"治愈精选\", \"独家品味\", \"旁支\", \"私心\", \"小冒险\"]；")
             appendLine("4. 保证曲风多样性，同一歌手最多推荐 2 首；")
+            appendLine("候选中的翻唱最多选 1 首；优先选择原唱或正式录音版本。")
             appendLine("5. 提供一句整体的今日私选寄语（note，20-60字）；")
             appendLine("6. 必须且仅输出合法的 JSON 格式，不要包含任何前导解释或 Markdown 外的多余文本：")
             appendLine("```json")

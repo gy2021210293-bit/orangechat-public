@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.data.ai.tools
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.provider.CalendarContract
@@ -49,39 +50,41 @@ private fun getDefaultCalendarId(context: Context): Long? {
     return null
 }
 
-fun createCalendarTool(context: Context): Tool = Tool(
+fun createCalendarTool(context: Context, store: me.rerere.rikkahub.data.datastore.SettingsStore? = null): Tool = Tool(
     name = "calendar_tool",
     needsApproval = true,
     description = "Read and manage calendar events on the device. " +
-        "Supports reading events in a time range, creating new events, and deleting events by ID. " +
+        "Supports reading events in a time range, creating new events, updating existing events by ID, deleting events by ID, and setting the reply rhythm of an identified event on explicit request. " +
         "Requires READ_CALENDAR and WRITE_CALENDAR permissions.",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
                 putJsonObject("action") {
                     put("type", JsonPrimitive("string"))
-                    put("description", JsonPrimitive("Action to perform: 'read' (query events), 'create' (add new event), 'delete' (remove event by ID)"))
+                    put("description", JsonPrimitive("Action to perform: 'read' (query events), 'create' (add new event), 'update' (edit existing event by ID), 'delete' (remove event by ID)"))
                     put("enum", buildJsonArray {
                         add(JsonPrimitive("read"))
                         add(JsonPrimitive("create"))
+                        add(JsonPrimitive("update"))
                         add(JsonPrimitive("delete"))
+                        if (store != null) add(JsonPrimitive("set_reply_rhythm"))
                     })
                 }
                 putJsonObject("start_time_ms") {
                     put("type", JsonPrimitive("integer"))
-                    put("description", JsonPrimitive("Start time in ms since epoch. For 'read': query start (default: now). For 'create': event start (required)."))
+                    put("description", JsonPrimitive("Start time in ms since epoch. For 'read': query start (default: now). For 'create': event start (required). For 'update': optional new start; the duration is kept if end is omitted."))
                 }
                 putJsonObject("end_time_ms") {
                     put("type", JsonPrimitive("integer"))
-                    put("description", JsonPrimitive("End time in ms since epoch. For 'read': query end (default: 7 days from now). For 'create': event end (required)."))
+                    put("description", JsonPrimitive("End time in ms since epoch. For 'read': query end (default: 7 days from now). For 'create': event end (required). For 'update': optional new end."))
                 }
                 putJsonObject("title") {
                     put("type", JsonPrimitive("string"))
-                    put("description", JsonPrimitive("Event title. Required for 'create' action."))
+                    put("description", JsonPrimitive("Event title. Required for 'create', optional for 'update'."))
                 }
                 putJsonObject("description") {
                     put("type", JsonPrimitive("string"))
-                    put("description", JsonPrimitive("Event description. Optional for 'create' action."))
+                    put("description", JsonPrimitive("Event description. Optional for 'create' and 'update'. Pass an empty string to clear it on update."))
                 }
                 putJsonObject("calendar_id") {
                     put("type", JsonPrimitive("integer"))
@@ -89,7 +92,14 @@ fun createCalendarTool(context: Context): Tool = Tool(
                 }
                 putJsonObject("event_id") {
                     put("type", JsonPrimitive("integer"))
-                    put("description", JsonPrimitive("Event ID. Required for 'delete' action."))
+                    put("description", JsonPrimitive("Event ID. Required for 'update' and 'delete'. Read first to identify the event."))
+                }
+                if (store != null) putJsonObject("reply_rhythm") {
+                    put("type", JsonPrimitive("string"))
+                    put("description", JsonPrimitive("After reading and uniquely identifying the event, set CHAT, GLANCE, SLOW, NONE or CLEAR. Pass calendar_id and event_id from read. For this occurrence only, also pass its start_time_ms."))
+                    put("enum", buildJsonArray {
+                        listOf("CHAT", "GLANCE", "SLOW", "NONE", "CLEAR").forEach { add(JsonPrimitive(it)) }
+                    })
                 }
                 putJsonObject("limit") {
                     put("type", JsonPrimitive("integer"))
@@ -237,6 +247,85 @@ fun createCalendarTool(context: Context): Tool = Tool(
                     }
                 }
 
+                "update" -> {
+                    val eventId = requireNotNull(params["event_id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull())
+                    require(eventId > 0) { "Invalid event ID" }
+                    val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
+                    val values = ContentValues()
+                    params["title"]?.jsonPrimitive?.contentOrNull?.let { title ->
+                        require(title.isNotBlank()) { "Event title cannot be blank" }
+                        values.put(CalendarContract.Events.TITLE, title)
+                    }
+                    params["description"]?.jsonPrimitive?.contentOrNull?.let {
+                        values.put(CalendarContract.Events.DESCRIPTION, it)
+                    }
+                    val newStart = params["start_time_ms"]?.jsonPrimitive?.contentOrNull?.toLong()
+                    val newEnd = params["end_time_ms"]?.jsonPrimitive?.contentOrNull?.toLong()
+                    if (newStart != null || newEnd != null) {
+                        val columns = arrayOf(
+                            CalendarContract.Events.DTSTART,
+                            CalendarContract.Events.DTEND,
+                            CalendarContract.Events.RRULE,
+                            CalendarContract.Events.RDATE,
+                            CalendarContract.Events.ORIGINAL_ID,
+                            CalendarContract.Events.ORIGINAL_SYNC_ID,
+                            CalendarContract.Events.ALL_DAY,
+                        )
+                        context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+                            require(cursor.moveToFirst()) { "Event not found" }
+                            require(cursor.getString(2).isNullOrBlank() && cursor.getString(3).isNullOrBlank() &&
+                                cursor.isNull(4) && cursor.getString(5).isNullOrBlank() && cursor.getInt(6) == 0
+                            ) { "Use the system calendar to reschedule recurring or all-day events" }
+                            val oldStart = cursor.getLong(0)
+                            val oldEnd = cursor.getLong(1)
+                            val start = newStart ?: oldStart
+                            val end = newEnd ?: Math.addExact(start, Math.subtractExact(oldEnd, oldStart))
+                            require(end > start) { "Event end must be after its start" }
+                            values.put(CalendarContract.Events.DTSTART, start)
+                            values.put(CalendarContract.Events.DTEND, end)
+                        } ?: error("Unable to read event")
+                    }
+                    require(values.size() > 0) { "Supply a title, description, or new event time" }
+                    val updated = context.contentResolver.update(uri, values, null, null) == 1
+                    listOf(UIMessagePart.Text(buildJsonObject {
+                        put("success", updated)
+                        put("action", "update")
+                        put("event_id", eventId)
+                        if (!updated) put("error", "Event not found or calendar is not writable")
+                    }.toString()))
+                }
+
+                "set_reply_rhythm" -> {
+                    requireNotNull(store)
+                    val calendarId = requireNotNull(params["calendar_id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull())
+                    val eventId = requireNotNull(params["event_id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull())
+                    val start = params["start_time_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                    val rhythm = requireNotNull(params["reply_rhythm"]?.jsonPrimitive?.contentOrNull)
+                    val uri = if (start == null) CalendarContract.Events.CONTENT_URI else
+                        CalendarContract.Instances.CONTENT_URI.buildUpon()
+                            .appendPath(start.toString()).appendPath((start + 1).toString()).build()
+                    val idField = if (start == null) CalendarContract.Events._ID else CalendarContract.Instances.EVENT_ID
+                    val filter = "$idField = ? AND calendar_id = ?" + if (start == null) "" else " AND begin = ?"
+                    val filterArgs = listOfNotNull(eventId.toString(), calendarId.toString(), start?.toString()).toTypedArray()
+                    val key = context.contentResolver.query(
+                        uri,
+                        arrayOf(CalendarContract.Events.ORIGINAL_ID, CalendarContract.Events.ORIGINAL_INSTANCE_TIME),
+                        filter,
+                        filterArgs,
+                        null,
+                    )?.use { cursor ->
+                        if (!cursor.moveToFirst()) return@use null
+                        val series = if (cursor.isNull(0)) eventId else cursor.getLong(0)
+                        val original = if (cursor.isNull(1)) start else cursor.getLong(1)
+                        if (start == null) "$calendarId:$series" else "$calendarId:$series:$original"
+                    } ?: error("未找到对应的日历事项")
+                    store.setCalendarReplyRhythm(
+                        key, if (rhythm == "CLEAR") null else
+                            me.rerere.rikkahub.data.datastore.ReplyRhythm.valueOf(rhythm)
+                    )
+                    listOf(UIMessagePart.Text("已更新该事项的回复节奏"))
+                }
+
                 "delete" -> {
                     val eventId = params["event_id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
                     if (eventId == null) {
@@ -266,7 +355,7 @@ fun createCalendarTool(context: Context): Tool = Tool(
                 else -> listOf(UIMessagePart.Text(
                     buildJsonObject {
                         put("success", false)
-                        put("error", JsonPrimitive("Unknown action: $action. Supported: read, create, delete"))
+                        put("error", JsonPrimitive("Unknown action: $action. Supported: read, create, update, delete"))
                     }.toString()
                 ))
             }

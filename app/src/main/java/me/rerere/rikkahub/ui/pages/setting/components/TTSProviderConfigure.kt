@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.R
@@ -64,6 +65,7 @@ fun TTSProviderConfigure(
                         is TTSProviderSetting.XAI -> "xAI"
                         is TTSProviderSetting.MiMo -> "MiMo"
                         is TTSProviderSetting.ElevenLabs -> "ElevenLabs"
+                        is TTSProviderSetting.FishAudio -> "Fish Audio"
                     },
                     onValueChange = {},
                     readOnly = true,
@@ -92,6 +94,7 @@ fun TTSProviderConfigure(
                                         TTSProviderSetting.XAI::class -> "xAI"
                                         TTSProviderSetting.MiMo::class -> "MiMo"
                                         TTSProviderSetting.ElevenLabs::class -> "ElevenLabs"
+                                        TTSProviderSetting.FishAudio::class -> "Fish Audio"
                                         else -> providerClass.simpleName ?: "Unknown"
                                     }
                                 )
@@ -139,6 +142,7 @@ fun TTSProviderConfigure(
                                         name = "MiMo TTS"
                                     )
 
+                                    TTSProviderSetting.FishAudio::class -> TTSProviderSetting.FishAudio(id = setting.id)
                                     TTSProviderSetting.ElevenLabs::class -> TTSProviderSetting.ElevenLabs(
                                         id = setting.id,
                                         name = "ElevenLabs TTS"
@@ -180,6 +184,7 @@ fun TTSProviderConfigure(
             is TTSProviderSetting.XAI -> XAITTSConfiguration(setting, onValueChange)
             is TTSProviderSetting.MiMo -> MiMoTTSConfiguration(setting, onValueChange)
             is TTSProviderSetting.ElevenLabs -> ElevenLabsTTSConfiguration(setting, onValueChange)
+            is TTSProviderSetting.FishAudio -> FishAudioConfiguration(setting, onValueChange)
         }
     }
 }
@@ -1114,5 +1119,48 @@ private fun ElevenLabsTTSConfiguration(
             modifier = Modifier.fillMaxWidth(),
             label = stringResource(R.string.setting_tts_page_similarity_boost)
         )
+    }
+}
+
+@Composable
+private fun FishAudioConfiguration(setting: TTSProviderSetting.FishAudio, onValueChange: (TTSProviderSetting) -> Unit) {
+    FormItem(label = { Text("API Key") }) {
+        OutlinedTextField(value = setting.apiKey, onValueChange = { onValueChange(setting.copy(apiKey = it)) },
+            modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation())
+    }
+    FormItem(label = { Text("音色 ID") }, description = { Text("填写 Fish Audio 音色 ID") }) {
+        OutlinedTextField(value = setting.voiceId, onValueChange = { onValueChange(setting.copy(voiceId = it)) },
+            modifier = Modifier.fillMaxWidth())
+    }
+    var expanded by remember { mutableStateOf(false) }
+    FormItem(
+        label = { Text("模型 ID") },
+        description = { Text("可从列表选择或填写官方模型 ID。Fish Audio 遇到未知 ID 会使用付费 S3 Pro。") }
+    ) {
+        ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
+            OutlinedTextField(
+                value = setting.model,
+                onValueChange = { onValueChange(setting.copy(model = it)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryEditable),
+                trailingIcon = {
+                    ExposedDropdownMenuDefaults.TrailingIcon(
+                        expanded = expanded,
+                        modifier = Modifier.menuAnchor(MenuAnchorType.SecondaryEditable)
+                    )
+                }
+            )
+            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                listOf("s3-pro-free", "s3-pro", "s2.1-pro").forEach { model ->
+                    DropdownMenuItem(
+                        text = { Text(model) },
+                        onClick = {
+                            expanded = false
+                            onValueChange(setting.copy(model = model))
+                        }
+                    )
+                }
+            }
+        }
     }
 }

@@ -23,7 +23,7 @@ internal fun autonomousWakeMemoryChunk(run: AutonomousWakeRunEntity): MemoryEven
         appendLine("运行状态：${run.status}")
         appendLine("summary（我的记录）：${run.summary}")
         appendLine("outcome（我的结果与感想）：${run.outcome}")
-        if (run.nextStep.isNotBlank()) appendLine("下一步：${run.nextStep}")
+        if (run.nextStep.isNotBlank()) appendLine("念头：${run.nextStep}")
         if (run.transcriptJson.isNotBlank() && run.transcriptJson != "[]") {
             appendLine(autonomousTranscriptText(run.transcriptJson, run.toolCallsJson))
         }

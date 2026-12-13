@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.data.service
 
+import me.rerere.rikkahub.data.ai.withOmittedToolInteractions
+
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -47,6 +49,7 @@ import me.rerere.ai.ui.limitContext
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.OutputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
+import me.rerere.rikkahub.data.ai.JumpTagHandler
 import me.rerere.rikkahub.data.ai.SystemPromptBuilder
 import me.rerere.rikkahub.data.ai.transformers.TimeReminderTransformer
 import me.rerere.rikkahub.data.ai.transformers.PromptInjectionTransformer
@@ -54,23 +57,32 @@ import me.rerere.rikkahub.data.ai.transformers.PlaceholderTransformer
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
 import me.rerere.rikkahub.data.ai.transformers.OcrTransformer
 import me.rerere.rikkahub.data.ai.transformers.ThinkTagTransformer
+import me.rerere.rikkahub.data.ai.transformers.ThoughtTagTransformer
+import me.rerere.rikkahub.data.ai.transformers.PatTagTransformer
+import me.rerere.rikkahub.data.ai.tools.patDisplayTextOrNull
+import me.rerere.rikkahub.data.ai.tools.toPatDisplayText
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
 import me.rerere.rikkahub.data.ai.transformers.RegexOutputTransformer
 import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
 import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
+import me.rerere.rikkahub.data.ai.tools.ASK_USER_BACKGROUND_STATUS
+import me.rerere.rikkahub.data.ai.tools.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.LocalTools
 import me.rerere.rikkahub.data.ai.tools.SystemTools
 import me.rerere.rikkahub.data.ai.tools.createSearchTools
 import me.rerere.rikkahub.data.ai.tools.createSkillTools
 import me.rerere.rikkahub.data.ai.tools.ToolNaming
 import me.rerere.rikkahub.data.ai.tools.buildWriteFilesTool
+import me.rerere.rikkahub.data.ai.tools.withPluginOperationEventsInContext
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.plugin.provider.PluginToolProvider
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import me.rerere.rikkahub.CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.data.datastore.ProactiveMessageSetting
@@ -448,6 +460,8 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
     private val outputTransformers by lazy {
         listOf(
             ThinkTagTransformer,
+            ThoughtTagTransformer,
+            PatTagTransformer,
             Base64ImageToLocalFileTransformer,
             RegexOutputTransformer,
         )
@@ -535,7 +549,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
 
                 // 获取助手：若显式指定了 Assistant ID，找不到时必须立即终止，严禁回退到当前 AI 防止串线
                 val explicitAssistantId = intent?.getStringExtra(EXTRA_ASSISTANT_ID)?.takeIf { it.isNotBlank() }
-                val assistant = if (explicitAssistantId != null) {
+                val configuredAssistant = if (explicitAssistantId != null) {
                     settings.assistants.find { it.id.toString() == explicitAssistantId } ?: run {
                         Log.w(TAG, "Explicitly requested assistant $explicitAssistantId not found, stopping without fallback")
                         stopSelf()
@@ -546,11 +560,11 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                     settings.assistants.find { it.id.toString() == requestedAssistantId }
                         ?: settings.getCurrentAssistant()
                 }
-                val assistantUuid = assistant.id
+                val assistantUuid = configuredAssistant.id
 
                 if (isDesireActive) {
-                    if (!me.rerere.rikkahub.data.ai.desire.LegacyDesireFeature.enabled || !assistant.desireSystemEnabled || !assistant.desireActiveSendEnabled) {
-                        Log.d(TAG, "Desire system or active send disabled for assistant ${assistant.name}, skipping")
+                    if (!me.rerere.rikkahub.data.ai.desire.LegacyDesireFeature.enabled || !configuredAssistant.desireSystemEnabled || !configuredAssistant.desireActiveSendEnabled) {
+                        Log.d(TAG, "Desire system or active send disabled for assistant ${configuredAssistant.name}, skipping")
                         stopSelf()
                         return@launch
                     }
@@ -562,11 +576,11 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                             stopSelf()
                             return@launch
                         }
-                        val absentHours = desireSched.getAbsentHours(assistant.id.toString())
+                        val absentHours = desireSched.getAbsentHours(configuredAssistant.id.toString())
                         val decision = desireRepo.checkShouldSendActiveMessage(
-                            assistantId = assistant.id.toString(),
+                            assistantId = configuredAssistant.id.toString(),
                             absentHours = absentHours,
-                            assistant = assistant,
+                            assistant = configuredAssistant,
                         )
                         if (!decision.shouldSend) {
                             Log.d(TAG, "Desire active secondary check failed (reason=${decision.reason}, absentHours=$absentHours), skipping")
@@ -576,7 +590,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                     }
                 }
 
-                val model = settings.findModelById(assistant.chatModelId ?: settings.chatModelId)
+                val model = settings.findModelById(configuredAssistant.chatModelId ?: settings.chatModelId)
 
                 if (model == null) {
                     Log.e(ProactiveMessageService.TAG, "No model found for proactive message")
@@ -596,6 +610,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                     conversationRepository.getConversationById(recentConversations.first().id)
                 } else null
 
+                val assistant = conversation?.workspaceId?.let { configuredAssistant.copy(workspaceId = it) } ?: configuredAssistant
                 val activeConversationId = conversation?.id ?: kotlin.uuid.Uuid.random()
                 conversationId = activeConversationId
                 val conversationId = activeConversationId
@@ -628,7 +643,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                 // 构建上下文
                 val idleMinutes = runCatching { val last = proactiveMessageService.getLastMessageTimeMs(); if (last > 0) ((System.currentTimeMillis() - last) / 60000L).toInt() else Int.MAX_VALUE }.getOrDefault(Int.MAX_VALUE)
 
-                val dynamicContext = dynamicContextProvider.build(settings)
+                val dynamicContext = dynamicContextProvider.build(settings, wake = true, companion = assistant.stackChanCompanionEnabled)
 
                 // 获取历史消息（先过滤掉悬空的工具调用消息，再做上下文截断，与 ChatService 保持一致）
                 val historyMessages = filterInvalidToolMessages(
@@ -716,7 +731,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                 val messages = mergeAdjacentSameRoleMessages(
                     buildInitialProactiveMessages(
                         systemPrompt = systemPrompt,
-                        historyMessages = historyMessages,
+                        historyMessages = historyMessages.withPluginOperationEventsInContext(),
                         dynamicContext = dynamicContext,
                         dynamicPluginContext = dynamicPluginPromptInjections.joinToString("\n\n"),
                         processedUserMessages = processedUserMessages,
@@ -737,7 +752,14 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                     return@launch
                 }
 
-                val providerImpl = providerManager.getProviderByType(providerSetting)
+                val providerImpl = me.rerere.rikkahub.data.ai.UsageRecorder().wrap(
+                    providerManager.getProviderByType(providerSetting),
+                    me.rerere.rikkahub.data.ai.UsageTag(
+                        source = me.rerere.rikkahub.data.ai.UsageSource.PROACTIVE,
+                        assistantId = assistant.id,
+                        conversationId = conversationId,
+                    ),
+                )
 
                 // 主动消息场景：支持工具调用，但限制最大步数
                 // temperature 不强制默认 0.8f，保持与 GenerationHandler 一致（assistant.temperature 为 null 时不传），
@@ -787,34 +809,26 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                 )
 
                 // 解析 [JUMP] 标记（AI总是可以跳转，不需要开关）
-                val rawText = aiMessage.parts.filterIsInstance<UIMessagePart.Text>()
-                    .joinToString("\n") { it.text }.trim()
-                val replyText = rawText.replace("\\[JUMP]".toRegex(RegexOption.IGNORE_CASE), "").trim()
-                // AI总是可以跳转，不需要allowForceJump开关
-                val shouldJump = hasJumpFlag
-
-                // 若移除了标记，同步更新 session 里 aiMessage 的文本 parts
-                if (rawText != replyText) {
-                    val cleanedAiMessage = aiMessage.copy(
-                        parts = aiMessage.parts.map { part ->
-                            if (part is UIMessagePart.Text) {
-                                UIMessagePart.Text(part.text.replace("\\[JUMP]".toRegex(RegexOption.IGNORE_CASE), "").trim())
-                            } else {
-                                part
-                            }
-                        }
-                    )
+                val (cleanedAiMessage, jumpFoundInFinal) = JumpTagHandler.processMessage(aiMessage)
+                val shouldJump = hasJumpFlag || jumpFoundInFinal
+                if (jumpFoundInFinal) {
                     updateOrAppendAiMessage(conversationId, cleanedAiMessage)
                 }
+                val rawText = aiMessage.parts.filterIsInstance<UIMessagePart.Text>()
+                    .joinToString("\n") { it.text }.trim()
+                val replyText = cleanedAiMessage.parts.filterIsInstance<UIMessagePart.Text>()
+                    .joinToString("\n") { it.text }.trim()
 
                 Log.d(TAG, "Proactive message generated: '${replyText.take(100)}...' (${replyText.length} chars), hasToolCalls=$hasToolCalls, shouldJump=$shouldJump")
 
                 var effectiveReplyText = replyText
-                val isSilent = isSilentProactiveReply(rawText)
+                val hasFallbackQuestion = aiMessage.parts.filterIsInstance<UIMessagePart.Text>()
+                    .any { it.isBackgroundQuestionText() }
+                val isSilent = !hasFallbackQuestion && isSilentProactiveReply(rawText)
                 val isEmptyOpener = isDesireActive && me.rerere.rikkahub.data.ai.desire.DesireActiveSendPolicy.isEmptyOpener(effectiveReplyText)
                 var shouldSkipMessage = isSilent
 
-                if (!isSilent && (isEmptyOpener || effectiveReplyText.isBlank())) {
+                if (!isSilent && !hasFallbackQuestion && (isEmptyOpener || effectiveReplyText.isBlank())) {
                     shouldSkipMessage = true
                 }
 
@@ -913,7 +927,8 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                     } catch (e: Exception) {
                         Log.w(ProactiveMessageService.TAG, "Failed to save proactive message to external memory", e)
                     }
-                    showProactiveNotification(conversationId, assistant.name.ifBlank { "AI" }, effectiveReplyText)
+                    val displayReply = cleanedAiMessage.toPatDisplayText().trim().ifBlank { effectiveReplyText }
+                    showProactiveNotification(conversationId, assistant.name.ifBlank { "AI" }, displayReply)
                     // 悬浮球提醒（作为通知之上的增强层；无 overlay 权限时由 FloatingBubbleService 兜底跳过）
                     if (proactiveSetting.floatingBubbleEnabled) {
                         FloatingBubbleService.show(
@@ -923,21 +938,18 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                             avatar = assistant.avatar,
                         )
                     }
-                    // 强制跳转屏幕到聊天界面（方案 A：普通拉起前台）
+                    // 强制跳转屏幕到聊天界面
                     if (shouldJump) {
                         try {
-                            val jumpIntent = Intent(this@ProactiveMessageTriggerService, RouteActivity::class.java).apply {
-                                addFlags(
-                                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                                )
-                                putExtra("conversationId", conversationId.toString())
-                            }
-                            startActivity(jumpIntent)
-                            Log.d(TAG, "Force jump to conversation $conversationId")
+                            val jumpNav: me.rerere.rikkahub.service.ConversationJumpNavigator = getKoin().get()
+                            jumpNav.navigateToConversation(
+                                conversationId = conversationId,
+                                title = assistant.name.ifBlank { "AI" },
+                                content = displayReply,
+                            )
+                            Log.d(TAG, "Jumped to conversation $conversationId")
                         } catch (e: Exception) {
-                            Log.e(TAG, "Force jump failed", e)
+                            Log.e(TAG, "Jump navigation failed", e)
                         }
                     }
                 }
@@ -1050,7 +1062,9 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
             promptMessages = historyMessages,
         )
 
-        return systemPrefix
+        val periodSummary = org.koin.java.KoinJavaComponent.getKoin()
+            .getOrNull<me.rerere.rikkahub.data.period.PeriodRepository>()?.summary().orEmpty()
+        return listOf(systemPrefix, periodSummary).filter { it.isNotBlank() }.joinToString("\n\n")
     }
 
     /**
@@ -1148,8 +1162,6 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                 callerAssistantId = assistant.id.toString(),
                 callerConversationId = conversationId.toString(),
                 callerAssistantName = assistant.name,
-                userPatAction = settings.displaySetting.userPatAction,
-                userPatSuffix = settings.displaySetting.userPatSuffix,
                 imageGenerationSystemPrompt = assistant.imageGenerationSystemPrompt,
                 imageGenerationModelId = settings.imageGenerationModelId.toString(),
                 isHeadless = true,
@@ -1230,6 +1242,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
 
             // 流式调用 AI（替代非流式 generateText，兼容 thinking 模型）
             var streamMessages = messages.toList()
+            val beforeRound = streamMessages.lastOrNull()
             providerImpl.streamText(
                 providerSetting = providerSetting,
                 messages = messages,
@@ -1238,35 +1251,56 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                 streamMessages = streamMessages.handleMessageChunk(chunk = chunk, model = model)
 
                 // 实时更新 session 状态，让打开的聊天界面能看到消息生成
-                val currentAiMessage = streamMessages.lastOrNull { it.role == MessageRole.ASSISTANT }
+                val currentAiMessage = streamMessages.lastOrNull {
+                    it.role == MessageRole.ASSISTANT && (it.id != beforeRound?.id || it.parts != beforeRound.parts)
+                }
                 if (currentAiMessage != null) {
+                    val (cleanedCurrent, _) = JumpTagHandler.processMessage(currentAiMessage)
+                    val displayReply = listOf(cleanedCurrent)
+                        .visualTransforms(outputTransformers, this@ProactiveMessageTriggerService, model, assistant, settings)
+                        .single()
                     // 用 id 匹配就地更新（保留 node id，避免思考链闪烁 / 覆盖上一条 assistant）
-                    updateOrAppendAiMessage(conversationId, currentAiMessage)
+                    updateOrAppendAiMessage(conversationId, displayReply)
                 }
             }
 
             // 流式结束，更新 messages
-            messages = streamMessages.toMutableList()
-            val aiMessage = streamMessages.lastOrNull() ?: run {
+            val (cleanedStreamMessages, jumpFoundAtEnd) = JumpTagHandler.processMessages(streamMessages)
+            if (jumpFoundAtEnd) {
+                hasJumpFlag = true
+                Log.d(TAG, "[JUMP] flag detected in stream messages")
+            }
+            messages = cleanedStreamMessages.toMutableList()
+            val aiMessage = messages.lastOrNull {
+                it.role == MessageRole.ASSISTANT && (it.id != beforeRound?.id || it.parts != beforeRound.parts)
+            } ?: run {
                 Log.w(TAG, "No message in AI response")
                 break
             }
 
-
-            // 在输出转换器处理前，检测 AI 原始输出是否含 [JUMP] 标记
-            val rawAiText = aiMessage.parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
-            if (rawAiText.contains("[JUMP]")) {
+            // 在输出转换器处理前，检测并消费末尾 [JUMP] 标记
+            val (cleanedAiMessage, jumpFoundInRound) = JumpTagHandler.processMessage(aiMessage)
+            if (jumpFoundInRound) {
                 hasJumpFlag = true
                 Log.d(TAG, "[JUMP] flag detected in raw AI output")
             }
             // 应用输出转换器
-            val processedMessage = listOf(aiMessage).transforms(
-                transformers = outputTransformers,
-                context = this@ProactiveMessageTriggerService,
-                model = model,
-                assistant = assistant,
-                settings = settings
-            ).first()
+            val processedMessage = listOf(cleanedAiMessage)
+                .visualTransforms(
+                    transformers = outputTransformers,
+                    context = this@ProactiveMessageTriggerService,
+                    model = model,
+                    assistant = assistant,
+                    settings = settings
+                )
+                .onGenerationFinish(
+                    transformers = outputTransformers,
+                    context = this@ProactiveMessageTriggerService,
+                    model = model,
+                    assistant = assistant,
+                    settings = settings
+                )
+                .first()
             messages[messages.lastIndex] = processedMessage
 
             // 检查是否有工具调用
@@ -1304,6 +1338,12 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                     executedTools.add(toolCall.copy(
                         output = listOf(UIMessagePart.Text("""{"error":"Tool not found"}"""))
                     ))
+                    continue
+                }
+
+                val questionResult = toolCall.backgroundQuestionResult()
+                if (questionResult != null) {
+                    executedTools.add(questionResult)
                     continue
                 }
 
@@ -1365,7 +1405,9 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                     part
                 }
             }
-            val updatedMessage = processedMessage.copy(parts = updatedParts)
+            val updatedMessage = processedMessage.copy(parts = updatedParts).let {
+                if (step == MAX_TOOL_STEPS - 1) it.withFinalBackgroundQuestions() else it
+            }
             messages[messages.lastIndex] = updatedMessage
             // 更新 session 状态（带工具结果的消息，用 id 匹配就地更新）
             updateOrAppendAiMessage(conversationId, updatedMessage)
@@ -1376,6 +1418,67 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
 
     override fun onBind(intent: Intent?): android.os.IBinder? = null
 }
+
+internal fun UIMessagePart.Tool.backgroundQuestionResult(): UIMessagePart.Tool? {
+    if (toolName != ASK_USER_TOOL_NAME) return null
+    val result = buildJsonObject {
+        put("status", ASK_USER_BACKGROUND_STATUS)
+        put("reason", "当前后台运行无法显示答题卡。")
+        put("next_action", "请用普通聊天消息直接问出这些问题，可附上选项，等待用户回复。")
+    }
+    return copy(output = listOf(UIMessagePart.Text(result.toString())))
+}
+
+internal fun UIMessagePart.Tool.isBackgroundQuestionResult(): Boolean {
+    if (toolName != ASK_USER_TOOL_NAME) return false
+    val result = (output.firstOrNull() as? UIMessagePart.Text)?.text ?: return false
+    return runCatching {
+        Json.parseToJsonElement(result).jsonObject["status"] == JsonPrimitive(ASK_USER_BACKGROUND_STATUS)
+    }.getOrDefault(false)
+}
+
+private const val BACKGROUND_QUESTION_TEXT_KEY = "background_question_fallback"
+
+internal fun UIMessagePart.Text.isBackgroundQuestionText(): Boolean =
+    metadata?.get(BACKGROUND_QUESTION_TEXT_KEY) == JsonPrimitive(true)
+
+internal fun UIMessage.withFinalBackgroundQuestions(): UIMessage {
+    val calls = getTools().filter { it.isBackgroundQuestionResult() }
+    if (calls.isEmpty()) return this
+
+    val questions = calls.flatMap { call ->
+        val input = call.inputAsJson() as? JsonObject
+        (input?.get("questions") as? JsonArray).orEmpty().mapNotNull { question ->
+            val fields = question as? JsonObject ?: return@mapNotNull null
+            val text = (fields["question"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+            if (text.isNullOrEmpty()) return@mapNotNull null
+            val options = (fields["options"] as? JsonArray).orEmpty().mapNotNull {
+                (it as? JsonPrimitive)?.takeIf { option -> option.isString }?.content?.trim()?.takeIf(String::isNotEmpty)
+            }
+            if (options.isEmpty()) text else "$text\n选项：${options.joinToString("、")}"
+        }
+    }.distinct()
+    val text = questions.joinToString("\n\n").ifBlank { "我没能发出完整的问题。你可以在聊天里回复，我再接着问。" }
+    val existingText = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+    val visibleParts = if (isSilentProactiveReply(existingText)) parts.filterNot { it is UIMessagePart.Text } else parts
+    return copy(parts = visibleParts + UIMessagePart.Text(
+        text = text,
+        metadata = buildJsonObject { put(BACKGROUND_QUESTION_TEXT_KEY, true) },
+    ))
+}
+
+internal fun collectWakeDeliveryText(messages: List<UIMessage>): String = buildList {
+    var awaitingQuestionText = false
+    messages.filter { it.role == MessageRole.ASSISTANT }.forEach { message ->
+        // The next response is asked to relay the question. Its text can repeat the item's keywords.
+        if (!awaitingQuestionText) {
+            message.parts.filterIsInstance<UIMessagePart.Text>()
+                .filterNot { it.isBackgroundQuestionText() }
+                .forEach { add(it.patDisplayTextOrNull() ?: it.text) }
+        }
+        awaitingQuestionText = message.getTools().any { it.isBackgroundQuestionResult() }
+    }
+}.joinToString("\n").trim()
 
 internal fun canExecuteProactiveTool(
     needsApproval: Boolean,
@@ -1394,6 +1497,10 @@ internal fun mergeAdjacentSameRoleMessages(messages: List<UIMessage>): List<UIMe
         if (
             prev != null &&
             prev.role == msg.role &&
+            prev.metadata?.get("aisay_wake_notification")?.toString() != "true" &&
+            prev.metadata?.get("autonomous_wake_notification")?.toString() != "true" &&
+            msg.metadata?.get("autonomous_wake_notification")?.toString() != "true" &&
+            msg.metadata?.get("aisay_wake_notification")?.toString() != "true" &&
             !prev.isDynamicEnvironmentSnapshot() &&
             !msg.isDynamicEnvironmentSnapshot() &&
             !prev.isLocalMemorySnapshot() &&
@@ -1402,8 +1509,12 @@ internal fun mergeAdjacentSameRoleMessages(messages: List<UIMessage>): List<UIMe
             !msg.isPluginContextSnapshot() &&
             !prev.isStableSelfSnapshot() &&
             !msg.isStableSelfSnapshot() &&
+            !prev.isUserProfileSnapshot() &&
+            !msg.isUserProfileSnapshot() &&
             !prev.isDesireStateSnapshot() &&
-            !msg.isDesireStateSnapshot()
+            !msg.isDesireStateSnapshot() &&
+            !prev.isAutonomousWakeSnapshot() &&
+            !msg.isAutonomousWakeSnapshot()
         ) {
             acc.dropLast(1) + prev.copy(
                 parts = prev.parts + msg.parts,
@@ -1427,8 +1538,14 @@ private fun UIMessage.isPluginContextSnapshot(): Boolean =
 private fun UIMessage.isStableSelfSnapshot(): Boolean =
     metadata?.get("stable_self_context")?.toString() == "true"
 
+private fun UIMessage.isUserProfileSnapshot(): Boolean =
+    metadata?.get("user_profile_context")?.toString() == "true"
+
 private fun UIMessage.isDesireStateSnapshot(): Boolean =
     metadata?.get("desire_state_context")?.toString() == "true"
+
+private fun UIMessage.isAutonomousWakeSnapshot(): Boolean =
+    metadata?.get("autonomous_wake_context")?.toString() == "true"
 
 /**
  * 构建设备事件/定时触发的触发指令（从原 buildSystemPrompt 的动态部分提取）。
@@ -1437,18 +1554,10 @@ private fun UIMessage.isDesireStateSnapshot(): Boolean =
 internal fun buildTriggerInstruction(isFromDeviceEvent: Boolean): String = buildString {
     if (isFromDeviceEvent) {
         appendLine("## ⚠️ 当前触发原因：用户手机动向（设备事件触发）")
-        appendLine("你是因为检测到用户的手机操作动向（切换应用/亮屏锁屏/回桌面）而被触发的。")
-        appendLine("请特别注意：这是设备事件触发，不是定时主动消息。根据用户的手机操作动向来决定是否发消息。")
-        appendLine("绝对不要复述上一轮的对话内容，要发新的话题或新的关心。")
-        appendLine("请根据用户的动向，自然地决定是否主动发一条消息。")
-        appendLine("如果你觉得现在没什么好说的，或者没什么有趣的话题，请只回复 [PASS] 即可。")
-        appendLine("[JUMP] 标记不会展示给用户，仅用于触发屏幕跳转。")
+        appendLine("结合下方手机动向决定是否发送新消息；避免重复上轮内容。无合适内容时只回复 [PASS]。")
     } else {
         appendLine("## 主动消息触发（定时触发）")
-        appendLine("这是定时触发的主动消息，不是设备事件触发。")
-        appendLine("绝对不要复述上一轮的对话内容，要发新的话题或新的关心。")
-        appendLine("如果你觉得现在没什么好说的，或者没什么有趣的话题，请只回复 [PASS] 即可。")
-        appendLine("[JUMP] 标记不会展示给用户，仅用于触发屏幕跳转。")
+        appendLine("避免重复上轮内容；无合适内容时只回复 [PASS]。")
     }
 }
 
@@ -1543,7 +1652,7 @@ internal fun buildInitialProactiveMessages(
  * 只有当所有待处理工具都不可恢复时，才整条移除。
  */
 internal fun filterInvalidToolMessages(messages: List<UIMessage>): List<UIMessage> {
-    return messages.filterNot { it.isInvalidUnresumableToolMessage() }
+    return messages.withOmittedToolInteractions().filterNot { it.isInvalidUnresumableToolMessage() }
 }
 
 internal enum class ProactiveTimerThrottleAction {

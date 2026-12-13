@@ -117,17 +117,7 @@ object NightDreamGating {
             }
         }
 
-        // 4. 人称规范检查：面向对方的自然语言避免使用生硬的“用户”称谓
-        if (content.contains("用户")) {
-            return NightDreamDecision.Review("Violates persona rule: contains '用户', should use the configured nickname or natural pronoun")
-        }
-
-        // 5. 长期记忆属于 AI 自己的连续视角；不改写模型原文，未满足时转人工审核。
-        if (!content.contains("我")) {
-            return NightDreamDecision.Review("Long-term memory must use the assistant's first-person perspective")
-        }
-
-        // 6. 原文证据核验（Grounding Check）
+        // 4. 原文证据核验（Grounding Check）
         // 硬规则：自动晋升写入长期事实库必须有确凿原文证据。
         // 要求至少一个 source_id 能够解析到本次清洗对话消息，且证据片段非空并能通过真实原文核验。
         val hasValidSource = proposal.sourceIds.any { sid ->
@@ -189,10 +179,12 @@ object NightDreamGating {
 
         // 9. 自动晋升门槛判定 (仅限属于合规类别的高置信度/高重要度新增卡片)
         val categoryNormalized = proposal.category.lowercase()
+        val autonomousMessages = groundingMessages.filter {
+            it.role == "AUTONOMOUS" && it.messageId in proposal.sourceIds
+        }
         val isBackgroundExperience = categoryNormalized == MemoryConstants.CATEGORY_OTHER &&
-            verifyEvidenceGrounding(evidence, groundingMessages.filter {
-                it.role == "AUTONOMOUS" && it.messageId in proposal.sourceIds
-            })
+            autonomousMessages.isNotEmpty() &&
+            verifyEvidenceGrounding(evidence, autonomousMessages)
         val isEligibleCategory = categoryNormalized in AUTO_PROMOTE_CATEGORIES || isBackgroundExperience
         val isHighConfidence = proposal.confidence >= 0.85f || (categoryNormalized == MemoryConstants.CATEGORY_SELF && proposal.confidence >= 0.5f)
         val isSignificant = proposal.importance >= 0.35f

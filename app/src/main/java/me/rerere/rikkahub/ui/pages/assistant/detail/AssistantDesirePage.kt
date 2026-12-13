@@ -164,30 +164,6 @@ fun AssistantDesirePage(id: String) {
                     }
                 )
                 item(
-                    headlineContent = { Text("允许主动找我") },
-                    supportingContent = { Text("当积累了强烈的想念、分享欲或较长时间未联系时主动发来消息") },
-                    trailingContent = {
-                        Switch(
-                            checked = assistant.desireActiveSendEnabled,
-                            enabled = assistant.desireSystemEnabled,
-                            onCheckedChange = { checked ->
-                                vm.update(assistant.copy(desireActiveSendEnabled = checked))
-                            }
-                        )
-                    }
-                )
-
-                item(
-                    headlineContent = { Text("主动联络规则与动机") },
-                    supportingContent = { Text("自定义 9 维内在驱动力触发阈值、开关与契机提示词") },
-                    trailingContent = {
-                        Icon(HugeIcons.ArrowRight01, contentDescription = null)
-                    },
-                    onClick = {
-                        navController.navigate(Screen.AssistantDesireActiveRules(assistant.id.toString()))
-                    }
-                )
-                item(
                     headlineContent = { Text("念头模板库") },
                     supportingContent = { Text("自定义 9 维念头生成库") },
                     trailingContent = {

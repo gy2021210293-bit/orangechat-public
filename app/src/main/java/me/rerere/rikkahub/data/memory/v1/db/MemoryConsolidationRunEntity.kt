@@ -40,6 +40,14 @@ data class MemoryConsolidationRunEntity(
     val finishedAt: Long? = null,
     @ColumnInfo("error_code")
     val errorCode: String? = null,
+    @ColumnInfo("error_message")
+    val errorMessage: String? = null,
+    @ColumnInfo("failure_stage")
+    val failureStage: String? = null,
+    @ColumnInfo("failure_batch")
+    val failureBatch: Int? = null,
+    @ColumnInfo("retry_count")
+    val retryCount: Int = 0,
     @ColumnInfo("lease_until")
     val leaseUntil: Long? = null,
     @ColumnInfo("run_token")

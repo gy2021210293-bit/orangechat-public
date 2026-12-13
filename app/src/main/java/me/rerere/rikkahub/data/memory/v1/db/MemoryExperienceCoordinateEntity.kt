@@ -71,6 +71,7 @@ data class MemoryExperienceCoordinateEntity(
     companion object {
         const val STATUS_CURRENT = "CURRENT"
         const val STATUS_SUPERSEDED = "SUPERSEDED"
+        const val STATUS_ARCHIVED = "ARCHIVED"
         const val STATUS_REVIEW = "REVIEW"
         const val STATUS_REJECTED = "REJECTED"
 

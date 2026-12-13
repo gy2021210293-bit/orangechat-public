@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.pages.extensions
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,7 +79,18 @@ fun SkillsPage() {
     val context = LocalContext.current
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var showImportDialog by rememberSaveable { mutableStateOf(false) }
+    var importMenuExpanded by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<SkillMetadata?>(null) }
+    val fileImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        vm.importSkillFromFile(uri) { success, message ->
+            if (success) {
+                toaster.show(context.getString(R.string.skills_page_import_success, message))
+            } else {
+                toaster.show(context.getString(R.string.skills_page_import_failed, message))
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -93,11 +106,32 @@ fun SkillsPage() {
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                SmallFloatingActionButton(onClick = { showImportDialog = true }) {
-                    Icon(
-                        HugeIcons.Download01,
-                        contentDescription = stringResource(R.string.skills_page_import_from_github)
-                    )
+                Box {
+                    SmallFloatingActionButton(onClick = { importMenuExpanded = true }) {
+                        Icon(
+                            HugeIcons.Download01,
+                            contentDescription = stringResource(R.string.skills_page_import)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = importMenuExpanded,
+                        onDismissRequest = { importMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.skills_page_import_from_file)) },
+                            onClick = {
+                                importMenuExpanded = false
+                                fileImportLauncher.launch(arrayOf("*/*"))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.skills_page_import_from_github)) },
+                            onClick = {
+                                importMenuExpanded = false
+                                showImportDialog = true
+                            },
+                        )
+                    }
                 }
                 FloatingActionButton(onClick = { showAddDialog = true }) {
                     Icon(HugeIcons.Add01, contentDescription = null)

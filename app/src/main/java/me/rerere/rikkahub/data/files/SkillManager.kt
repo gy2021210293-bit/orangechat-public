@@ -7,6 +7,7 @@
 package me.rerere.rikkahub.data.files
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,10 @@ class SkillManager(
         val skillFile = resolveSkillDir(skillName)?.resolve("SKILL.md") ?: return null
         if (!skillFile.exists()) return null
         return skillFile.readText()
+    }
+
+    fun readSkillDocument(uri: Uri): String? {
+        return context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
     }
 
     fun saveSkill(name: String, content: String): SkillMetadata? {

@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.pages.extensions
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,26 @@ class SkillsVM(
     }
 
     fun getSkillsDir() = skillManager.getSkillsDir()
+
+    fun importSkillFromFile(uri: Uri, onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val content = skillManager.readSkillDocument(uri) ?: error("无法读取文件")
+                val frontmatter = SkillFrontmatterParser.parse(content)
+                val name = frontmatter["name"]?.takeIf { it.isNotBlank() }
+                    ?: error("SKILL.md 缺少 name 字段")
+                require(!frontmatter["description"].isNullOrBlank()) { "SKILL.md 缺少 description 字段" }
+                val skillDir = skillManager.getSkillDir(name) ?: error("Skill 名称无效")
+                require(!skillDir.exists()) { "同名 Skill 已存在：$name" }
+                check(skillManager.saveSkillFilesAtomically(name, mapOf("SKILL.md" to content))) { "保存失败" }
+                _skills.value = skillManager.listSkills()
+                name
+            }
+            withContext(Dispatchers.Main) {
+                onResult(result.isSuccess, result.getOrElse { it.message ?: "未知错误" })
+            }
+        }
+    }
 
     fun importSkillFromGitHub(repoUrl: String, onResult: (Boolean, String) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {

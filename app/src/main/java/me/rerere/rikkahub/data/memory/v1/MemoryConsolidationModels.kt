@@ -114,6 +114,12 @@ data class ExperienceCoordinateProposalDto(
 )
 
 @Serializable
+data class RetainedImageLinkDto(
+    @SerialName("image_id") val imageId: String,
+    @SerialName("memory_id") val memoryId: String,
+)
+
+@Serializable
 data class DailyConsolidationResult(
     @SerialName("daily_note")
     val dailyNote: DailyNoteResult = DailyNoteResult(),
@@ -122,6 +128,18 @@ data class DailyConsolidationResult(
     val timelines: List<TimelineProposalDto> = emptyList(),
     @SerialName("experience_coordinates")
     val experienceCoordinates: List<ExperienceCoordinateProposalDto> = emptyList(),
+    @SerialName("retained_images")
+    val retainedImages: List<RetainedImageLinkDto> = emptyList(),
+    @SerialName("user_profile")
+    val userProfile: UserProfileProposal? = null,
+)
+
+@Serializable
+data class UserProfileProposal(
+    val action: String = "KEEP",
+    val content: String = "",
+    @SerialName("source_message_ids") val sourceMessageIds: List<String> = emptyList(),
+    @SerialName("source_card_ids") val sourceCardIds: List<String> = emptyList(),
 )
 
 data class MemorySourceReference(
@@ -193,5 +211,12 @@ object MemoryConsolidationParser {
         return candidate
     }
 
-    private val STRUCTURED_KEYS = setOf("patches", "timelines", "relations", "experience_coordinates")
+    private val STRUCTURED_KEYS = setOf(
+        "patches",
+        "timelines",
+        "relations",
+        "experience_coordinates",
+        "retained_images",
+        "user_profile",
+    )
 }

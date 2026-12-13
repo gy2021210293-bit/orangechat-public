@@ -3,127 +3,98 @@
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
  */
-
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.async
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import me.rerere.rikkahub.Screen
-import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Sticker
 import me.rerere.rikkahub.data.service.StickerRepository
 import me.rerere.rikkahub.ui.context.LocalNavController
+import java.io.File
 import org.koin.compose.koinInject
 
 @Composable
 internal fun StickerPicker(
-    settings: Settings,
     onSelect: (Sticker) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val repository: StickerRepository = koinInject()
     val navController = LocalNavController.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var stickers by mutableStateOf<List<Sticker>?>(null)
-    var error by mutableStateOf<String?>(null)
-    val storage = settings.stickerStorageSetting
-
-    LaunchedEffect(storage) {
-        stickers = null
-        error = null
-        if (storage.isConfigured()) {
-            val refresh = async { repository.refresh(storage) }
-            stickers = repository.cached(storage)
-            refresh.await()
-                .onSuccess { stickers = it }
-                .onFailure {
-                    if (stickers == null) {
-                        error = it.message ?: "表情包列表加载失败"
-                    }
-                }
-        }
+    val stickers by repository.stickers.collectAsStateWithLifecycle()
+    val loading by repository.loading.collectAsStateWithLifecycle()
+    val loadError by repository.loadError.collectAsStateWithLifecycle()
+    val openLibrary = {
+        onDismiss()
+        navController.navigate(Screen.SettingStickers)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-    ) {
+    ChatPickerSheet(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 560.dp)
+            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("表情包", style = MaterialTheme.typography.titleLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("表情包", style = MaterialTheme.typography.titleLarge)
+                if (stickers.isNotEmpty()) {
+                    TextButton(onClick = openLibrary) { Text("管理 / 添加") }
+                }
+            }
             when {
-                !storage.isConfigured() -> {
-                    Text("请先配置与表情包插件相同的 Supabase 图床。")
-                    TextButton(onClick = {
-                        onDismiss()
-                        navController.navigate(Screen.SettingStickers)
-                    }) {
-                        Text("前往配置")
-                    }
+                loading -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+                loadError != null -> Text(loadError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                stickers.isEmpty() -> {
+                    Text("本地表情包库为空")
+                    TextButton(onClick = openLibrary) { Text("前往上传表情包") }
                 }
-
-                error != null -> {
-                    Text(error!!, color = MaterialTheme.colorScheme.error)
-                }
-
-                stickers == null -> {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-
-                stickers!!.isEmpty() -> {
-                    Text("表情包库为空，请先在插件中上传表情包。")
-                }
-
-                else -> {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(88.dp),
-                        contentPadding = PaddingValues(bottom = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(stickers!!, key = { it.url }) { sticker ->
-                            StickerCard(sticker = sticker, onClick = { onSelect(sticker) })
-                        }
+                else -> LazyVerticalGrid(
+                    columns = GridCells.Adaptive(82.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(stickers, key = { it.url }) { sticker ->
+                        val file = remember(sticker.url) { repository.localFile(sticker.url) }
+                        StickerThumbnail(
+                            file = file,
+                            description = sticker.name.ifBlank { "表情包" },
+                            modifier = Modifier.clip(MaterialTheme.shapes.medium)
+                                .clickable(enabled = file != null) { onSelect(sticker) },
+                        )
                     }
                 }
             }
@@ -132,22 +103,21 @@ internal fun StickerPicker(
 }
 
 @Composable
-private fun StickerCard(sticker: Sticker, onClick: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onClick)
-            .padding(4.dp),
+internal fun StickerThumbnail(file: File?, description: String, modifier: Modifier = Modifier) {
+    var failed by remember(file) { mutableStateOf(false) }
+    Box(
+        modifier = modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)),
+        contentAlignment = Alignment.Center,
     ) {
         AsyncImage(
-            model = sticker.url,
-            contentDescription = sticker.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(80.dp)
-                .clip(MaterialTheme.shapes.medium),
+            model = file,
+            contentDescription = description,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().padding(4.dp),
+            onSuccess = { failed = false },
+            onError = { failed = true },
         )
+        if (failed || file == null) Text("图片不可用", style = MaterialTheme.typography.labelSmall)
     }
 }

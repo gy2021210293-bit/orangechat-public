@@ -6,8 +6,13 @@
 
 package me.rerere.rikkahub.ui.components.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.background
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,9 +25,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -30,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,19 +50,31 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.fastForEach
+import androidx.compose.ui.util.fastForEachIndexed
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
-import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Sparkles
+import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.theme.LocalChatCrystalGlass
+import me.rerere.rikkahub.ui.theme.chatUiTokens
+import me.rerere.rikkahub.ui.theme.wallpaperFrostedSurface
 
-private val LocalCardColor = staticCompositionLocalOf { Color.White }
+private data class TimelineNodePosition(
+    val isFirst: Boolean,
+    val isLast: Boolean,
+)
+
+private val LocalTimelineNodePosition = staticCompositionLocalOf {
+    TimelineNodePosition(isFirst = true, isLast = true)
+}
 
 /**
  * 以时间线/步骤卡片的形式展示一组思考过程。
@@ -76,51 +95,147 @@ private val LocalCardColor = staticCompositionLocalOf { Color.White }
 fun <T> ChainOfThought(
     modifier: Modifier = Modifier,
     cardColors: CardColors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
     ),
     steps: List<T>,
     collapsedVisibleCount: Int = 2,
     collapsedAdaptiveWidth: Boolean = false,
+    collapsibleCapsule: Boolean = false,
+    capsuleTitle: String? = null,
+    capsuleRunning: Boolean = false,
+    defaultExpanded: Boolean = true,
     content: @Composable ChainOfThoughtScope.(T) -> Unit
 ) {
     val settings = LocalSettings.current
+    val tokens = MaterialTheme.chatUiTokens
     val thinkingAlpha = 1f - settings.displaySetting.thinkingChainTransparency / 100f
 
-    var expanded by remember { mutableStateOf(false) }
-    val canCollapse = steps.size > collapsedVisibleCount
-    val shouldFillCollapseControlWidth = expanded || !collapsedAdaptiveWidth
+    var stepsExpanded by remember { mutableStateOf(false) }
+    var capsuleExpanded by remember { mutableStateOf(defaultExpanded) }
+    LaunchedEffect(defaultExpanded) {
+        if (defaultExpanded && !capsuleExpanded) {
+            capsuleExpanded = true
+        }
+    }
+
+    val canCollapseSteps = !collapsibleCapsule && steps.size > collapsedVisibleCount
+    val shouldFillCollapseControlWidth = stepsExpanded || !collapsedAdaptiveWidth
 
     val thinkingBubbleColor = settings.displaySetting.thinkingBubbleColor?.let { it.toComposeColor() }
-    val effectiveCardColors = CardDefaults.cardColors(
-        containerColor = (thinkingBubbleColor ?: cardColors.containerColor).copy(alpha = thinkingAlpha),
-        contentColor = cardColors.contentColor,
-        disabledContainerColor = cardColors.disabledContainerColor,
-        disabledContentColor = cardColors.disabledContentColor,
-    )
+    val baseColor = thinkingBubbleColor ?: if (collapsibleCapsule) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        cardColors.containerColor
+    }
+    val effectiveTint = baseColor.copy(alpha = (baseColor.alpha * thinkingAlpha * 0.42f).coerceIn(0f, 1f))
+    val crystal = LocalChatCrystalGlass.current
+    val crystalColor = thinkingBubbleColor ?: Color.White
+    val shape = RoundedCornerShape(16.dp)
 
-    CompositionLocalProvider(
-        LocalCardColor provides cardColors.containerColor
+    Box(
+        modifier = modifier
+            .wallpaperFrostedSurface(
+                shape = shape,
+                tintColor = if (crystal) crystalColor else effectiveTint,
+                crystalSurfaceAlpha = if (crystal) {
+                    FROSTED_LIGHT_CARD_FALLBACK_ALPHA * crystalColor.alpha * thinkingAlpha
+                } else null,
+                wallpaperOpacityMultiplier = thinkingAlpha,
+                borderBrush = tokens.glassBorderBrush,
+                shadowColor = tokens.glassShadowColor,
+                borderWidth = 0.75.dp,
+                shadowElevation = 3.dp,
+            )
+            .animateContentSize(
+                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
+            )
     ) {
-    Card(
-            modifier = modifier,
-            colors = effectiveCardColors,
-            shape = RoundedCornerShape(16.dp),
-        ) {
+        if (collapsibleCapsule) {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .clickable { capsuleExpanded = !capsuleExpanded }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (capsuleRunning) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 1.6.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .border(
+                                    width = 1.2.dp,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                                    shape = CircleShape,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.Tick01,
+                                contentDescription = null,
+                                modifier = Modifier.size(9.dp),
+                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                            )
+                        }
+                    }
+                    Text(
+                        text = capsuleTitle.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        imageVector = if (capsuleExpanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = tokens.subtleAction,
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = capsuleExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    Column {
+                        HorizontalDivider(thickness = 0.5.dp, color = tokens.hairlineDivider)
+                        val scope = remember { ChainOfThoughtScopeImpl() }
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        ) {
+                            steps.fastForEachIndexed { index, step ->
+                                CompositionLocalProvider(
+                                    LocalTimelineNodePosition provides TimelineNodePosition(
+                                        isFirst = index == 0,
+                                        isLast = index == steps.lastIndex,
+                                    )
+                                ) {
+                                    scope.content(step)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
             Column(
-                modifier = Modifier
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .animateContentSize(
-                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
-                    ),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
-                val visibleSteps = if (expanded || !canCollapse) {
+                val visibleSteps = if (stepsExpanded || !canCollapseSteps) {
                     steps
                 } else {
                     steps.takeLast(collapsedVisibleCount)
                 }
 
-                // 显示展开/折叠按钮（统一在顶部）
-                if (canCollapse) {
+                if (canCollapseSteps) {
                     Row(
                         modifier = Modifier
                             .then(
@@ -131,27 +246,25 @@ fun <T> ChainOfThought(
                                 }
                             )
                             .clip(MaterialTheme.shapes.small)
-                            .clickable { expanded = !expanded }
+                            .clickable { stepsExpanded = !stepsExpanded }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // 左侧：图标区域（24.dp，和步骤图标对齐）
                         Box(
                             modifier = Modifier.width(24.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
+                                imageVector = if (stepsExpanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                         }
 
-                        // 右侧：文字区域（8.dp 间距后开始，和步骤 label 对齐）
                         Text(
                             modifier = Modifier.padding(start = 8.dp),
-                            text = if (expanded) {
+                            text = if (stepsExpanded) {
                                 stringResource(R.string.chain_of_thought_collapse)
                             } else {
                                 stringResource(
@@ -165,22 +278,15 @@ fun <T> ChainOfThought(
                     }
                 }
 
-                val lineColor = MaterialTheme.colorScheme.outlineVariant
                 val scope = remember { ChainOfThoughtScopeImpl() }
-                Box(
-                    modifier = Modifier.drawBehind {
-                        val x = 12.dp.toPx()
-                        val offsetPx = 18.dp.toPx()
-                        drawLine(
-                            color = lineColor,
-                            start = Offset(x, offsetPx),
-                            end = Offset(x, size.height - offsetPx),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                    }
-                ) {
-                    Column {
-                        visibleSteps.fastForEach { step ->
+                Column {
+                    visibleSteps.fastForEachIndexed { index, step ->
+                        CompositionLocalProvider(
+                            LocalTimelineNodePosition provides TimelineNodePosition(
+                                isFirst = index == 0,
+                                isLast = index == visibleSteps.lastIndex,
+                            )
+                        ) {
                             scope.content(step)
                         }
                     }
@@ -309,15 +415,41 @@ private class ChainOfThoughtScopeImpl : ChainOfThoughtScope {
     ) {
         val hasContent = content != null
         val shouldFillMaxWidth = !collapsedAdaptiveWidth || contentVisible
+        val nodePosition = LocalTimelineNodePosition.current
+        val lineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
 
         Column(
-            modifier = Modifier.then(
-                if (shouldFillMaxWidth) {
-                    Modifier.fillMaxWidth()
-                } else {
-                    Modifier
-                }
-            ),
+            modifier = Modifier
+                .then(
+                    if (shouldFillMaxWidth) {
+                        Modifier.fillMaxWidth()
+                    } else {
+                        Modifier
+                    }
+                )
+                .drawBehind {
+                    val x = 12.dp.toPx()
+                    val stroke = 1.dp.toPx()
+                    if (!nodePosition.isFirst) {
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(x, 0f),
+                            end = Offset(x, 6.dp.toPx()),
+                            strokeWidth = stroke,
+                        )
+                    }
+                    if (!nodePosition.isLast) {
+                        val startY = 28.dp.toPx()
+                        if (size.height > startY) {
+                            drawLine(
+                                color = lineColor,
+                                start = Offset(x, startY),
+                                end = Offset(x, size.height),
+                                strokeWidth = stroke,
+                            )
+                        }
+                    }
+                },
         ) {
             // Label 行：Icon + Label + Extra + 指示器
             Row(
@@ -342,36 +474,29 @@ private class ChainOfThoughtScopeImpl : ChainOfThoughtScope {
                             Modifier
                         }
                     )
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = if (collapsedAdaptiveWidth) 2.dp else 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Icon（不透明背景遮住背后的连线）
+                // 极简节点图标（透明底，仅在节点之间画细线，无需不透明遮罩方块）
                 Box(
-                    modifier = Modifier.width(24.dp),
+                    modifier = Modifier.width(if (collapsedAdaptiveWidth) 14.dp else 24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .background(LocalCardColor.current),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (icon != null) {
-                            Box(
-                                modifier = Modifier.size(14.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                icon()
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.onSurfaceVariant)
-                            )
+                    if (icon != null) {
+                        Box(
+                            modifier = Modifier.size(14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            icon()
                         }
+                    } else {
+                        Icon(
+                            imageVector = HugeIcons.Sparkles,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+                        )
                     }
                 }
 

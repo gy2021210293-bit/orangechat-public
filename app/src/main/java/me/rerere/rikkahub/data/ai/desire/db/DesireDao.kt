@@ -11,6 +11,12 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import me.rerere.rikkahub.data.ai.desire.AutonomousToolReplayPolicy
+
+internal fun wakeFinishUsesProposedTarget(plan: AutonomousWakePlanEntity, expectedVersion: Long): Boolean =
+    plan.version == expectedVersion || plan.source == "user_defer"
+
+val AutonomousWakePlanEntity.effectiveAutonomousSource: String get() = autonomousSource ?: source
 
 @Dao
 interface DesireDao {
@@ -27,17 +33,62 @@ interface DesireDao {
     @Query("SELECT * FROM autonomous_wake_runs WHERE id = :runId LIMIT 1")
     suspend fun getAutonomousRun(runId: String): AutonomousWakeRunEntity?
 
+    @Query("DELETE FROM autonomous_wake_runs WHERE id = :runId")
+    suspend fun deleteAutonomousRun(runId: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAutonomousState(state: AutonomousWakeStateEntity)
 
     @Query("SELECT * FROM autonomous_wake_state WHERE assistant_id = :assistantId LIMIT 1")
     suspend fun getAutonomousState(assistantId: String): AutonomousWakeStateEntity?
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAutonomousStateIfAbsent(state: AutonomousWakeStateEntity): Long
+
+    @Query("UPDATE autonomous_wake_state SET current_item = :thought, updated_at = :nowMs WHERE assistant_id = :assistantId")
+    suspend fun updateAutonomousThought(assistantId: String, thought: String, nowMs: Long): Int
+
+    @Query("UPDATE autonomous_wake_state SET latest_run_id = :runId, updated_at = :nowMs WHERE assistant_id = :assistantId")
+    suspend fun updateLatestAutonomousRun(assistantId: String, runId: String, nowMs: Long): Int
+
+    @Transaction
+    suspend fun setAutonomousThought(assistantId: String, thought: String, nowMs: Long) {
+        insertAutonomousStateIfAbsent(AutonomousWakeStateEntity(assistantId = assistantId, updatedAt = nowMs))
+        updateAutonomousThought(assistantId, thought, nowMs)
+    }
+
+    @Transaction
+    suspend fun setLatestAutonomousRun(assistantId: String, runId: String, nowMs: Long) {
+        insertAutonomousStateIfAbsent(AutonomousWakeStateEntity(assistantId = assistantId, updatedAt = nowMs))
+        updateLatestAutonomousRun(assistantId, runId, nowMs)
+    }
+
+    @Query("UPDATE autonomous_wake_state SET uncertain_tool_keys_json = :encoded, updated_at = :nowMs WHERE assistant_id = :assistantId")
+    suspend fun updateUncertainToolKeys(assistantId: String, encoded: String, nowMs: Long): Int
+
+    @Transaction
+    suspend fun changeUncertainToolKeys(assistantId: String, add: Set<String>, remove: Set<String>, nowMs: Long) {
+        insertAutonomousStateIfAbsent(AutonomousWakeStateEntity(assistantId = assistantId, updatedAt = nowMs))
+        val state = requireNotNull(getAutonomousState(assistantId))
+        val keys = (AutonomousToolReplayPolicy.decodeUncertainKeys(state.uncertainToolKeysJson) + add) - remove
+        updateUncertainToolKeys(assistantId, AutonomousToolReplayPolicy.encodeUncertainKeys(keys), nowMs)
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAutonomousItem(item: AutonomousItemEntity)
 
     @Query("SELECT * FROM autonomous_wake_items WHERE assistant_id = :assistantId AND status = 'active' ORDER BY resume_at")
     suspend fun listActiveAutonomousItems(assistantId: String): List<AutonomousItemEntity>
+
+    @Query("SELECT * FROM autonomous_wake_items WHERE assistant_id = :assistantId AND status IN ('active', 'paused') ORDER BY resume_at, created_at, id")
+    suspend fun listManageableAutonomousItems(assistantId: String): List<AutonomousItemEntity>
+
+    @Transaction
+    suspend fun replaceAutonomousItem(previous: AutonomousItemEntity, updated: AutonomousItemEntity): Boolean {
+        if (getAutonomousItem(previous.assistantId, previous.id) != previous) return false
+        upsertAutonomousItem(updated)
+        return true
+    }
 
     @Query("SELECT * FROM autonomous_wake_items WHERE assistant_id = :assistantId ORDER BY updated_at DESC LIMIT :limit")
     suspend fun listRecentAutonomousItems(assistantId: String, limit: Int): List<AutonomousItemEntity>
@@ -51,11 +102,14 @@ interface DesireDao {
     @Query("SELECT * FROM autonomous_wake_items WHERE id = :itemId AND assistant_id = :assistantId LIMIT 1")
     suspend fun getAutonomousItem(assistantId: String, itemId: String): AutonomousItemEntity?
 
+    @Query("UPDATE autonomous_wake_items SET progress = :progress WHERE assistant_id = :assistantId AND id = :itemId AND status = 'active' AND progress = :previousProgress")
+    suspend fun trimAutonomousItemProgress(assistantId: String, itemId: String, previousProgress: String, progress: String): Int
+
     @Query("UPDATE autonomous_wake_items SET content = :content, progress = :progress, resume_at = :resumeAt, updated_at = :updatedAt WHERE assistant_id = :assistantId AND id = :itemId AND status = 'active'")
     suspend fun updateAutonomousItem(assistantId: String, itemId: String, content: String, progress: String, resumeAt: String?, updatedAt: Long): Int
 
-    @Query("UPDATE autonomous_wake_items SET status = :status, updated_at = :updatedAt WHERE assistant_id = :assistantId AND id = :itemId AND status = 'active'")
-    suspend fun setAutonomousItemStatus(assistantId: String, itemId: String, status: String, updatedAt: Long): Int
+    @Query("UPDATE autonomous_wake_items SET status = :status, updated_at = :updatedAt WHERE assistant_id = :assistantId AND id = :itemId AND status = :expectedStatus")
+    suspend fun setAutonomousItemStatus(assistantId: String, itemId: String, status: String, updatedAt: Long, expectedStatus: String = "active"): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertWakePlan(plan: AutonomousWakePlanEntity)
@@ -71,22 +125,59 @@ interface DesireDao {
         source: String,
         reason: String,
         nowMs: Long,
+        notBeforeAt: Long = nowMs,
+        requestedAutonomousAt: Long? = null,
+        autonomousSource: String? = null,
     ): AutonomousWakePlanEntity {
         val previous = getWakePlan(assistantId)
         val version = (previous?.version ?: 0L) + 1L
         val runningVersion = previous?.runningVersion ?: previous?.takeIf { it.status == "running" }?.version
-        val finalSource = if (itemAt != null && itemAt < autonomousAt) "item" else source
+        val userFloor = previous?.userNotBeforeAt?.takeIf { it > nowMs }
+        val effectiveAutoSource = autonomousSource ?: previous?.autonomousSource ?: source
+        val finalSource = if (itemAt != null && itemAt < autonomousAt) "item" else effectiveAutoSource
         val finalReason = if (itemAt != null && itemAt < autonomousAt) "事项到期提前唤醒；$reason" else reason
         return AutonomousWakePlanEntity(
             assistantId = assistantId,
             autonomousCandidateAt = autonomousAt,
+            requestedAutonomousAt = requestedAutonomousAt,
+            userNotBeforeAt = userFloor,
             itemCandidateAt = itemAt,
-            scheduledAt = minOf(autonomousAt, itemAt ?: Long.MAX_VALUE),
+            scheduledAt = maxOf(minOf(autonomousAt, itemAt ?: Long.MAX_VALUE), notBeforeAt, userFloor ?: nowMs),
             source = finalSource,
             reason = finalReason,
             version = version,
             status = "scheduled",
             runningVersion = runningVersion,
+            autonomousSource = effectiveAutoSource,
+            updatedAt = nowMs,
+        ).also { upsertWakePlan(it) }
+    }
+
+    @Transaction
+    suspend fun deferWakePlanForUserMessage(
+        assistantId: String,
+        notBeforeAt: Long,
+        nowMs: Long,
+    ): AutonomousWakePlanEntity? {
+        val current = getWakePlan(assistantId) ?: return null
+        if (current.status == "cancelled") return null
+        if (current.scheduledAt >= notBeforeAt && current.status != "running" && current.runningVersion == null) {
+            return current.copy(userNotBeforeAt = maxOf(current.userNotBeforeAt ?: nowMs, notBeforeAt))
+                .also { upsertWakePlan(it) }
+        }
+        val deferPrefix = "用户发消息仅避让15分钟；"
+        val originalReason = current.reason.removePrefix(deferPrefix)
+        val autoSource = current.autonomousSource ?: current.source
+        return current.copy(
+            scheduledAt = maxOf(current.scheduledAt, notBeforeAt),
+            userNotBeforeAt = maxOf(current.userNotBeforeAt ?: nowMs, notBeforeAt),
+            source = if (autoSource == "ai_schedule" || current.source == "user_defer_ai" ||
+                (current.runningVersion != null && current.version != current.runningVersion && current.source != "user_defer")
+            ) "user_defer_ai" else "user_defer",
+            reason = deferPrefix + originalReason,
+            version = current.version + 1L,
+            status = "scheduled",
+            autonomousSource = autoSource,
             updatedAt = nowMs,
         ).also { upsertWakePlan(it) }
     }
@@ -100,6 +191,8 @@ interface DesireDao {
         reason: String,
         retryAt: Long?,
         nowMs: Long,
+        notBeforeAt: Long = nowMs,
+        autonomousSource: String? = null,
     ): AutonomousWakePlanEntity? {
         val current = getWakePlan(assistantId) ?: return null
         val ownsRunningPlan = current.runningVersion == expectedVersion ||
@@ -109,11 +202,9 @@ interface DesireDao {
             upsertWakePlan(current.copy(runningVersion = null, updatedAt = nowMs))
             return null
         }
-        val samePlan = current.version == expectedVersion
-        val autonomousAt = if (samePlan) {
+        val replaceRunningPlan = wakeFinishUsesProposedTarget(current, expectedVersion)
+        val autonomousAt = if (replaceRunningPlan) {
             retryAt ?: proposedAutonomousAt
-        } else if (retryAt != null) {
-            minOf(current.autonomousCandidateAt, retryAt)
         } else {
             current.autonomousCandidateAt
         }
@@ -122,25 +213,24 @@ interface DesireDao {
             item.resumeAt?.let { value -> runCatching { java.time.OffsetDateTime.parse(value).toInstant().toEpochMilli() }.getOrNull() }
         }.filter { it > nowMs }.minOrNull()
         val autonomousReason = when {
-            retryAt != null && retryAt <= autonomousAt -> reason
-            samePlan -> reason
+            replaceRunningPlan -> reason
             else -> current.reason
         }
-        val finalSource = if (itemAt != null && itemAt < autonomousAt) "item" else when {
-            retryAt != null && retryAt <= autonomousAt -> source
-            samePlan -> source
-            else -> current.source
-        }
+        val effectiveAutoSource = if (replaceRunningPlan) (autonomousSource ?: source) else (current.autonomousSource ?: current.source)
+        val finalSource = if (itemAt != null && itemAt < autonomousAt) "item" else effectiveAutoSource
         val finalReason = if (itemAt != null && itemAt < autonomousAt) "事项到期提前唤醒；$autonomousReason" else autonomousReason
+        val effectiveNotBeforeAt = maxOf(notBeforeAt, current.userNotBeforeAt ?: nowMs)
         val next = current.copy(
             autonomousCandidateAt = autonomousAt,
+            requestedAutonomousAt = if (replaceRunningPlan) null else current.requestedAutonomousAt,
             itemCandidateAt = itemAt,
-            scheduledAt = minOf(autonomousAt, itemAt ?: Long.MAX_VALUE),
+            scheduledAt = maxOf(minOf(autonomousAt, itemAt ?: Long.MAX_VALUE), effectiveNotBeforeAt),
             source = finalSource,
             reason = finalReason,
             version = current.version + 1,
             status = "scheduled",
             runningVersion = null,
+            autonomousSource = effectiveAutoSource,
             updatedAt = nowMs,
         )
         upsertWakePlan(next)

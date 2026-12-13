@@ -22,19 +22,23 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,18 +54,43 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
+import org.koin.compose.koinInject
 
 @Composable
 fun WorkspaceTerminalPage(id: String) {
     val vm: WorkspaceDetailVM = koinViewModel(parameters = { parametersOf(id) })
     val state by vm.state.collectAsStateWithLifecycle()
+
+    val manager: WorkspaceTerminalSessionManager = koinInject()
+    val sessions by manager.workspaces.collectAsStateWithLifecycle()
+    val root = state.workspace?.root
+    val mountPaths = state.workspace?.storageMountPaths().orEmpty()
+    val compatibilityMode = state.workspace?.shellCompatibilityMode == true
+    val tabs = root?.let(sessions::get) ?: WorkspaceTerminalTabs()
+    var pendingClose by remember(root) { mutableStateOf<WorkspaceTerminalTab?>(null) }
+
+    LaunchedEffect(root, mountPaths, compatibilityMode, state.rootfsReady) {
+        if (root != null && state.rootfsReady) manager.start(root, mountPaths, compatibilityMode)
+    }
+
+    pendingClose?.let { tab ->
+        AlertDialog(
+            onDismissRequest = { pendingClose = null },
+            title = { Text("关闭${tab.title}") },
+            text = { Text("关闭后将结束这个标签页中的进程。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    root?.let { manager.close(it, tab.id) }
+                    pendingClose = null
+                }) { Text("关闭") }
+            },
+            dismissButton = { TextButton(onClick = { pendingClose = null }) { Text("取消") } },
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -86,95 +115,67 @@ fun WorkspaceTerminalPage(id: String) {
         // 终端使用纯黑背景；orangechat 的 RikkahubTheme 不支持 colorMode 参数，这里直接用 Surface 强制深色
         containerColor = Color.Black,
     ) { innerPadding ->
-        WorkspaceTerminalContent(
-            root = state.workspace?.root,
-            contentPadding = innerPadding,
-        )
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tabs.tabs.forEach { tab ->
+                    FilterChip(
+                        selected = tabs.selected == tab.id,
+                        onClick = { root?.let { manager.select(it, tab.id) } },
+                        label = { Text(tab.title) },
+                    )
+                }
+                TextButton(
+                    enabled = root != null && state.rootfsReady && !tabs.loading,
+                    onClick = { root?.let { manager.start(it, mountPaths, compatibilityMode, addTab = true) } },
+                ) { Text("新建终端") }
+                tabs.tabs.firstOrNull { it.id == tabs.selected }?.let { selected ->
+                    TextButton(onClick = { pendingClose = selected }) { Text("关闭标签") }
+                }
+            }
+            val tab = tabs.tabs.firstOrNull { it.id == tabs.selected }
+            if (tab != null) {
+                key(tab.id) {
+                    WorkspaceTerminalContent(tab, PaddingValues(0.dp))
+                }
+            } else {
+                Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                    val message = when {
+                        tabs.error != null -> "终端启动失败：${tabs.error}"
+                        !state.rootfsReady -> stringResource(R.string.workspace_terminal_not_installed)
+                        tabs.loading -> stringResource(R.string.workspace_terminal_loading)
+                        else -> "点击「新建终端」开始"
+                    }
+                    Text(message, color = Color.White)
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun WorkspaceTerminalContent(
-    root: String?,
+    tab: WorkspaceTerminalTab,
     contentPadding: PaddingValues,
 ) {
     val context = LocalContext.current
     val terminalTextSizePx = with(LocalDensity.current) { 12.sp.roundToPx() }
-    var finished by remember(root) { mutableStateOf(false) }
-    var controlDown by remember(root) { mutableStateOf(false) }
-    var altDown by remember(root) { mutableStateOf(false) }
-    val sessionClient = remember(root) {
-        WorkspaceTerminalSessionClient(context.applicationContext) {
-            finished = true
-        }
-    }
-    val viewClient = remember(root) {
-        WorkspaceTerminalViewClient(context)
-    }
+    val finished = tab.finished
+    var controlDown by remember { mutableStateOf(false) }
+    var altDown by remember { mutableStateOf(false) }
+    val session = tab.session
+    val sessionClient = tab.client
+    val viewClient = remember { WorkspaceTerminalViewClient(context) }
     viewClient.controlDown = controlDown
     viewClient.altDown = altDown
-
-    val sessionState by produceState<TerminalSessionUiState>(
-        initialValue = TerminalSessionUiState.Loading,
-        root,
-        sessionClient,
-    ) {
-        val current = root
-        value = if (current == null) {
-            TerminalSessionUiState.Loading
-        } else {
-            // rootfs stat 与 RootfsPatcher().patch()/DNS 查询都是阻塞 I/O，放到 IO 线程执行；
-            // TerminalSession 构造内部会创建 Handler，必须回到主线程执行
-            val prepared = withContext(Dispatchers.IO) {
-                if (!workspaceRootfsReady(context, current)) {
-                    false
-                } else {
-                    prepareWorkspaceTerminalSession(context, current)
-                    true
-                }
-            }
-            if (!prepared) {
-                TerminalSessionUiState.NotInstalled
-            } else {
-                if (!isActive) return@produceState
-                val created = createWorkspaceTerminalSession(context, current, sessionClient)
-                if (!isActive) {
-                    created.finishIfRunning()
-                    return@produceState
-                }
-                TerminalSessionUiState.Ready(created)
-            }
-        }
-    }
-
-    val currentState = sessionState
-    if (currentState !is TerminalSessionUiState.Ready) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(contentPadding)
-                .padding(16.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = if (currentState is TerminalSessionUiState.NotInstalled) {
-                    stringResource(R.string.workspace_terminal_not_installed)
-                } else {
-                    stringResource(R.string.workspace_terminal_loading)
-                },
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.7f),
-            )
-        }
-        return
-    }
-    val session = currentState.session
 
     DisposableEffect(session) {
         onDispose {
             sessionClient.terminalView = null
             viewClient.terminalView = null
-            session.finishIfRunning()
         }
     }
 
@@ -309,10 +310,4 @@ private fun TerminalExtraKey(
 private fun TerminalSession.writeText(text: String) {
     val bytes = text.toByteArray()
     write(bytes, 0, bytes.size)
-}
-
-private sealed interface TerminalSessionUiState {
-    data object Loading : TerminalSessionUiState
-    data object NotInstalled : TerminalSessionUiState
-    data class Ready(val session: TerminalSession) : TerminalSessionUiState
 }

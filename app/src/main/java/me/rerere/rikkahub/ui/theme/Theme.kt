@@ -144,9 +144,14 @@ fun RikkahubTheme(
         }
     }
 
+    val chatUiTokens = remember(finalColorScheme, darkTheme) {
+        deriveChatUiTokens(finalColorScheme, darkTheme)
+    }
+
     CompositionLocalProvider(
         LocalDarkMode provides darkTheme,
         LocalExtendColors provides extendColors,
+        LocalChatUiTokens provides chatUiTokens,
         LocalOverscrollFactory provides null
     ) {
         MaterialExpressiveTheme(

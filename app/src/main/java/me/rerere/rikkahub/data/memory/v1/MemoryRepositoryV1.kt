@@ -34,8 +34,11 @@ import me.rerere.rikkahub.data.memory.v1.db.MemorySourceEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryTimelineEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryTimelineMemberEntity
 import me.rerere.rikkahub.data.memory.v1.db.MemoryV1Dao
+import me.rerere.rikkahub.data.memory.v1.db.MemoryUserProfileEntity
+import me.rerere.rikkahub.data.memory.v1.db.MemoryImageDao
 import me.rerere.rikkahub.data.memory.v1.db.secondaryIdsList
 import kotlin.uuid.Uuid
+import java.io.File
 
 private const val TAG = "MemoryRepositoryV1"
 
@@ -157,9 +160,12 @@ object MemoryConstants {
 open class MemoryRepositoryV1(
     database: AppDatabase? = null,
     dao: MemoryV1Dao? = null,
+    memoryImageDao: MemoryImageDao? = null,
+    private val imageFilesDirectory: File? = null,
 ) {
     private val _database: AppDatabase? = database
     private val _dao: MemoryV1Dao? = dao
+    private val _memoryImageDao = memoryImageDao
 
     private val database: AppDatabase get() = _database ?: error("Database not initialized")
     private val dao: MemoryV1Dao get() = _dao ?: error("DAO not initialized")
@@ -172,6 +178,85 @@ open class MemoryRepositoryV1(
         } else {
             block()
         }
+    }
+
+    open suspend fun getUserProfile(ownerId: String): MemoryUserProfileEntity? = _database?.memoryUserProfileDao()?.get(ownerId)
+
+    open fun getUserProfileFlow(ownerId: String): Flow<MemoryUserProfileEntity?> =
+        _database?.memoryUserProfileDao()?.getFlow(ownerId) ?: flowOf(null)
+
+    open suspend fun saveUserProfile(
+        ownerId: String,
+        expectedRevision: Int,
+        content: String,
+        actor: String,
+        sourceMessageIds: List<String> = emptyList(),
+        sourceCardIds: List<String> = emptyList(),
+    ): Boolean = runTransaction {
+        val normalized = content.trim()
+        val profileDao = database.memoryUserProfileDao()
+        val existing = profileDao.get(ownerId)
+        if ((existing?.revision ?: 0) != expectedRevision) return@runTransaction false
+        if (existing?.content == normalized) return@runTransaction true
+        profileDao.upsert(
+            MemoryUserProfileEntity(
+                ownerId = ownerId,
+                content = normalized,
+                revision = expectedRevision + 1,
+                updatedAt = System.currentTimeMillis(),
+                updatedBy = actor,
+                sourceMessageIdsJson = Json.encodeToString(sourceMessageIds.distinct()),
+                sourceCardIdsJson = Json.encodeToString(sourceCardIds.distinct()),
+            )
+        )
+        true
+    }
+
+    open suspend fun proposeUserProfile(
+        ownerId: String,
+        expectedRevision: Int,
+        content: String,
+        sourceMessageIds: List<String>,
+        sourceCardIds: List<String>,
+        sourceMessageRefsJson: String? = null,
+        sourceCardRefsJson: String? = null,
+    ): Boolean = runTransaction {
+        val profileDao = database.memoryUserProfileDao()
+        val existing = profileDao.get(ownerId)
+        val normalized = content.trim()
+        require(normalized.isNotEmpty())
+        if ((existing?.revision ?: 0) != expectedRevision || existing?.pendingContent != null || normalized == existing?.content) return@runTransaction false
+        profileDao.upsert(
+            (existing ?: MemoryUserProfileEntity(ownerId, "", 0, 0, MemoryConstants.ACTOR_SYSTEM)).copy(
+                pendingContent = normalized,
+                pendingSourceMessageIdsJson = sourceMessageRefsJson ?: Json.encodeToString(sourceMessageIds.distinct()),
+                pendingSourceCardIdsJson = sourceCardRefsJson ?: Json.encodeToString(sourceCardIds.distinct()),
+            )
+        )
+        true
+    }
+
+    open suspend fun reviewUserProfile(ownerId: String, expectedRevision: Int, approve: Boolean): Boolean = runTransaction {
+        val profileDao = database.memoryUserProfileDao()
+        val current = profileDao.get(ownerId) ?: return@runTransaction false
+        val pending = current.pendingContent ?: return@runTransaction false
+        if (current.revision != expectedRevision) return@runTransaction false
+        val verifiedMessageIds = ProfileSourceReferencesJson.parse(current.pendingSourceMessageIdsJson).verified
+        val verifiedCardIds = ProfileSourceReferencesJson.parse(current.pendingSourceCardIdsJson).verified
+        profileDao.upsert(
+            current.copy(
+                content = if (approve) pending else current.content,
+                revision = if (approve) current.revision + 1 else current.revision,
+                updatedAt = if (approve) System.currentTimeMillis() else current.updatedAt,
+                updatedBy = if (approve) MemoryConstants.ACTOR_USER else current.updatedBy,
+                sourceMessageIdsJson = if (approve) Json.encodeToString(verifiedMessageIds) else current.sourceMessageIdsJson,
+                sourceCardIdsJson = if (approve) Json.encodeToString(verifiedCardIds) else current.sourceCardIdsJson,
+                pendingContent = null,
+                pendingSourceMessageIdsJson = "[]",
+                pendingSourceCardIdsJson = "[]",
+            )
+        )
+        true
     }
 
     open suspend fun createCard(
@@ -709,8 +794,10 @@ open class MemoryRepositoryV1(
     }
 
     open suspend fun deletePermanently(id: String) {
-        runTransaction {
+        val linkedImageIds = runTransaction {
+            val linkedImageIds = _memoryImageDao?.getMemoryLinksForMemory(id).orEmpty().map { it.imageId }.distinct()
             dao.deleteCardById(id)
+            _memoryImageDao?.deleteMemoryLinksForMemory(id)
             dao.deleteSourcesByMemoryId(id)
             dao.deleteRevisionsByMemoryId(id)
             dao.deleteEmbeddingByMemoryId(id)
@@ -721,6 +808,17 @@ open class MemoryRepositoryV1(
             } catch (e: Exception) {
                 safeLogW(TAG, "Failed to delete FTS entry for card $id", e)
             }
+            linkedImageIds
+        }
+        val imageDao = _memoryImageDao ?: return
+        val filesDirectory = imageFilesDirectory ?: return
+        linkedImageIds.forEach { imageId ->
+            if (imageDao.countSources(imageId) != 0 || imageDao.countMemoryLinks(imageId) != 0) return@forEach
+            val asset = imageDao.getAsset(imageId) ?: return@forEach
+            val expectedPath = "upload/memory_image_$imageId.jpg"
+            if (asset.relativePath == expectedPath) File(filesDirectory, expectedPath).delete()
+            imageDao.deleteEmbeddings(imageId)
+            imageDao.deleteAsset(imageId)
         }
     }
 
@@ -1022,6 +1120,9 @@ open class MemoryRepositoryV1(
     open fun getDailyNotesFlow(ownerType: String, ownerId: String): Flow<List<MemoryDailyNoteEntity>> =
         _dao?.getDailyNotesFlow(ownerType, ownerId) ?: kotlinx.coroutines.flow.emptyFlow()
 
+    open fun getFailedConsolidationRunsFlow(ownerType: String, ownerId: String): Flow<List<MemoryConsolidationRunEntity>> =
+        _database?.memoryConsolidationRunDao()?.getFailedRunsFlow(ownerType, ownerId) ?: flowOf(emptyList())
+
     open suspend fun getDailyNote(ownerId: String, memoryDate: String): MemoryDailyNoteEntity? =
         dao.getDailyNote(ownerId, memoryDate)
 
@@ -1082,6 +1183,10 @@ open class MemoryRepositoryV1(
                 val run = existing?.copy(
                     status = MemoryConstants.RUN_STATUS_PENDING,
                     errorCode = null,
+                    errorMessage = null,
+                    failureStage = null,
+                    failureBatch = null,
+                    retryCount = 0,
                 ) ?: MemoryConsolidationRunEntity(
                     id = Uuid.random().toString(),
                     ownerType = ownerType,
@@ -1125,6 +1230,10 @@ open class MemoryRepositoryV1(
                     attemptCount = existing.attemptCount + 1,
                     modelId = modelId ?: existing.modelId,
                     errorCode = null,
+                    errorMessage = null,
+                    failureStage = null,
+                    failureBatch = null,
+                    retryCount = 0,
                     runToken = newToken,
                 ) ?: MemoryConsolidationRunEntity(
                     id = Uuid.random().toString(),
@@ -1190,6 +1299,10 @@ open class MemoryRepositoryV1(
         fingerprint: String? = null,
         clearFingerprint: Boolean = false,
         errorCode: String? = null,
+        errorMessage: String? = null,
+        failureStage: String? = null,
+        failureBatch: Int? = null,
+        retryCount: Int = 0,
         runToken: String? = null,
     ) {
         val block: suspend () -> Unit = {
@@ -1205,6 +1318,10 @@ open class MemoryRepositoryV1(
                     sourceFingerprint = finalFingerprint,
                     finishedAt = now,
                     errorCode = errorCode,
+                    errorMessage = errorMessage,
+                    failureStage = failureStage,
+                    failureBatch = failureBatch,
+                    retryCount = retryCount,
                     leaseUntil = null,
                 ) ?: MemoryConsolidationRunEntity(
                     id = Uuid.random().toString(),
@@ -1215,6 +1332,10 @@ open class MemoryRepositoryV1(
                     sourceFingerprint = finalFingerprint,
                     finishedAt = now,
                     errorCode = errorCode,
+                    errorMessage = errorMessage,
+                    failureStage = failureStage,
+                    failureBatch = failureBatch,
+                    retryCount = retryCount,
                     leaseUntil = null,
                     runToken = runToken,
                 )
@@ -3305,6 +3426,124 @@ open class MemoryRepositoryV1(
         dao.updateMaintenanceTaskStatus(id, status, System.currentTimeMillis(), resolvedBy)
     }
 
+    private suspend fun requirePendingMaintenanceTask(
+        task: MemoryMaintenanceTaskEntity,
+    ): MemoryMaintenanceTaskEntity {
+        val current = dao.getMaintenanceTaskById(task.id)
+        require(current != null && current.status == "PENDING" && current == task) {
+            "这条整理建议已更新，请返回列表查看"
+        }
+        return current
+    }
+
+    private suspend fun requireActiveEmptyTimeline(task: MemoryMaintenanceTaskEntity): MemoryTimelineEntity {
+        val current = requirePendingMaintenanceTask(task)
+        require(current.isEmptyTimelineSuggestion)
+        val timeline = dao.getTimelineById(current.targetId)
+        require(timeline != null && timeline.ownerType == current.ownerType && timeline.ownerId == current.ownerId &&
+            timeline.status == MemoryConstants.STATUS_ACTIVE && dao.getTimelineMembers(timeline.id).isEmpty()
+        ) { "时间线已变更，请查看最新内容" }
+        return timeline
+    }
+
+    suspend fun addExistingMemoryToEmptyTimeline(task: MemoryMaintenanceTaskEntity, cardId: String) = runTransaction {
+        val timeline = requireActiveEmptyTimeline(task)
+        val card = dao.getCardById(cardId)
+        require(card?.status == MemoryConstants.STATUS_ACTIVE) { "这张记忆卡已不可用，请重新选择" }
+        addCardToTimeline(timeline.id, cardId)
+        resolveMaintenanceTask(task.id, "RESOLVED", MemoryConstants.ACTOR_USER)
+    }
+
+    suspend fun splitOversizedTimeline(task: MemoryMaintenanceTaskEntity): Int = runTransaction {
+        val current = requirePendingMaintenanceTask(task)
+        require(current.isOversizedTimelineSuggestion) { "这条建议不适用于拆分时间线" }
+        val timeline = dao.getTimelineById(current.targetId)
+        require(timeline != null && timeline.ownerType == current.ownerType && timeline.ownerId == current.ownerId &&
+            timeline.status == MemoryConstants.STATUS_ACTIVE
+        ) { "时间线已变更，请查看最新内容" }
+        val members = dao.getTimelineMembers(timeline.id)
+        val maxMembers = MemoryMetabolismInspector.TIMELINE_MAX_MEMBERS
+        require(members.size > maxMembers) { "这条时间线目前已有 ${members.size} 张卡片，无需拆分" }
+
+        val cards = members.filter { it.startTime == null }.map { it.cardId }.distinct()
+            .chunked(900).flatMap { dao.getCardsByIds(it) }.associateBy { it.id }
+        val ordered = members.map { member ->
+            val card = cards[member.cardId]
+            val start = member.startTime ?: card?.validFrom ?: card?.createdAt ?: member.createdAt
+            member to start
+        }.sortedWith(compareBy({ it.second }, { it.first.id }))
+
+        val segmentCount = (members.size - 1) / maxMembers + 1
+        val baseSize = members.size / segmentCount
+        val largerSegments = members.size % segmentCount
+        val now = System.currentTimeMillis()
+        var offset = 0
+        var nextSegmentNumber = 1
+        repeat(segmentCount) { index ->
+            val size = baseSize + if (index >= segmentCount - largerSegments) 1 else 0
+            val segment = ordered.subList(offset, offset + size)
+            offset += size
+            val start = segment.first().second
+            val end = segment.maxOf { (member, effectiveStart) -> maxOf(effectiveStart, member.endTime ?: effectiveStart) }
+            if (index == segmentCount - 1) {
+                dao.updateTimeline(timeline.copy(startTime = start, endTime = end, updatedAt = now))
+            } else {
+                var title: String
+                do {
+                    title = "${timeline.title} · 第 ${nextSegmentNumber++} 段"
+                } while (dao.getTimelineByTitle(timeline.ownerType, timeline.ownerId, title) != null)
+                val older = createTimeline(
+                    ownerType = timeline.ownerType,
+                    ownerId = timeline.ownerId,
+                    title = title,
+                    startTime = start,
+                    endTime = end,
+                )
+                dao.insertTimelineMembers(segment.map { (member, _) -> member.copy(timelineId = older.id) })
+            }
+        }
+        resolveMaintenanceTask(task.id, "RESOLVED", MemoryConstants.ACTOR_USER)
+        segmentCount
+    }
+
+    suspend fun saveEmptyTimelineAsMemory(
+        task: MemoryMaintenanceTaskEntity,
+        content: String,
+        category: String,
+        factKey: String?,
+        alwaysInject: Boolean,
+    ): MemoryCardEntity = runTransaction {
+        val timeline = requireActiveEmptyTimeline(task)
+        val card = createCard(
+            ownerType = timeline.ownerType,
+            ownerId = timeline.ownerId,
+            content = content,
+            category = category,
+            factKey = factKey,
+            reason = "由空时间线另存为记忆卡",
+            alwaysInject = alwaysInject,
+        )
+        dao.updateTimeline(timeline.copy(status = MemoryConstants.STATUS_ARCHIVED, updatedAt = System.currentTimeMillis()))
+        resolveMaintenanceTask(task.id, "RESOLVED", MemoryConstants.ACTOR_USER)
+        card
+    }
+
+    suspend fun archiveOrphanExperiences(task: MemoryMaintenanceTaskEntity) = runTransaction {
+        val current = requirePendingMaintenanceTask(task)
+        require(current.isOrphanExperienceSuggestion)
+        val card = dao.getCardById(current.targetId)
+        require(card == null || (card.ownerType == current.ownerType && card.ownerId == current.ownerId &&
+            card.status == MemoryConstants.STATUS_ARCHIVED)
+        ) { "关联记忆已变更，请查看最新内容" }
+        dao.getExperiencesByCardId(current.targetId)
+            .filter {
+                it.ownerType == current.ownerType && it.ownerId == current.ownerId &&
+                    it.status == MemoryExperienceCoordinateEntity.STATUS_CURRENT
+            }
+            .forEach { dao.updateExperienceStatus(it.id, MemoryExperienceCoordinateEntity.STATUS_ARCHIVED) }
+        resolveMaintenanceTask(task.id, "RESOLVED", MemoryConstants.ACTOR_USER)
+    }
+
     open suspend fun deleteMaintenanceTask(id: String) {
         dao.deleteMaintenanceTaskById(id)
     }
@@ -3416,9 +3655,6 @@ open class MemoryRepositoryV1(
     ) {
         require(coord.eAuthoredBy.isNotBlank()) { "e_authored_by must not be blank" }
         require(coord.meaning.isNotBlank()) { "meaning must not be blank" }
-        require(coord.meaning.contains("我") || authority is ExperienceAuthority.UserReview) {
-            "meaning must be in AI first-person perspective containing '我'"
-        }
         require(coord.eInitialPriority in 1..100) { "e_initial_priority must be in 1..100, got ${coord.eInitialPriority}" }
         require(!coord.valence.isNaN() && !coord.valence.isInfinite() && coord.valence in -1.0..1.0) {
             "valence must be between -1.0 and 1.0, got ${coord.valence}"
@@ -3528,7 +3764,7 @@ open class MemoryRepositoryV1(
      * 主 AI 权威写入经验坐标。
      * 若该卡片已存在 CURRENT 状态的 E 坐标，则禁止普通 ADD，必须调用 [addExperienceSuccessor] 进行修正。
      */
-    suspend fun addExperienceCoordinate(
+    open suspend fun addExperienceCoordinate(
         coord: MemoryExperienceCoordinateEntity,
         authority: ExperienceAuthority,
     ): MemoryExperienceCoordinateEntity = runTransaction {
@@ -3568,7 +3804,7 @@ open class MemoryRepositoryV1(
     /**
      * 经验坐标修正原子操作：创建 successor 记录，将原 CURRENT 记录标记为 SUPERSEDED。
      */
-    suspend fun addExperienceSuccessor(
+    open suspend fun addExperienceSuccessor(
         oldExperienceId: Long,
         newCoordinate: MemoryExperienceCoordinateEntity,
         authority: ExperienceAuthority,
@@ -3677,21 +3913,24 @@ open class MemoryRepositoryV1(
         require(proposal.status == MemoryEProposalEntity.STATUS_PENDING) {
             "Proposal $proposalId is not in pending status"
         }
-        val card = dao.getCardById(proposal.memoryCardId)
+        val fetchedCard = dao.getCardById(proposal.memoryCardId)
             ?: error("Memory card ${proposal.memoryCardId} not found")
+        // 提案后目标卡被整理取代时，沿 supersededBy 链转投到当前 ACTIVE 卡；无法解析则交由校验拒绝
+        val card = if (fetchedCard.status == MemoryConstants.STATUS_SUPERSEDED) {
+            resolveCurrentCard(fetchedCard.id)
+                ?: error("Superseded card ${fetchedCard.id} has no ACTIVE successor; proposal $proposalId cannot be accepted")
+        } else {
+            fetchedCard
+        }
 
-        val existingCurrent = dao.getCurrentExperienceForCard(proposal.memoryCardId)
+        val existingCurrent = dao.getCurrentExperienceForCard(card.id)
         val now = System.currentTimeMillis()
 
         val candidateMeaning = meaning?.trim()?.ifEmpty { null }
             ?: proposal.meaning?.trim()?.ifEmpty { null }
-            ?: proposal.reason?.takeIf { it.contains("我") }
-            ?: card.content.takeIf { it.contains("我") }
-            ?: error("Cannot accept E proposal without first-person meaning containing '我'")
-
-        require(candidateMeaning.contains("我") || authority is ExperienceAuthority.UserReview) {
-            "E meaning must be written in first person containing '我', got: $candidateMeaning"
-        }
+            ?: proposal.reason?.trim()?.ifEmpty { null }
+            ?: card.content.trim().ifEmpty { null }
+            ?: error("Cannot accept E proposal without meaning")
 
         val resolvedPriority = (eInitialPriority ?: proposal.initialPriority).coerceIn(1, 100)
         val resolvedTendency = MemoryExperienceCoordinateEntity.normalizeTendency(responseTendency ?: proposal.responseTendency)
@@ -3729,7 +3968,7 @@ open class MemoryRepositoryV1(
         val coord = MemoryExperienceCoordinateEntity(
             ownerType = proposal.ownerType,
             ownerId = proposal.ownerId,
-            memoryCardId = proposal.memoryCardId,
+            memoryCardId = card.id,
             meaning = candidateMeaning,
             eAuthoredBy = authority.authorIdentifier,
             eInitialPriority = resolvedPriority,
@@ -3751,6 +3990,7 @@ open class MemoryRepositoryV1(
         }
 
         dao.updateEProposalStatus(proposalId, MemoryEProposalEntity.STATUS_ACCEPTED, now)
+        resolveStaleExperienceSuggestion(proposal, eAuthoredBy)
         result
     }
 
@@ -3758,7 +3998,36 @@ open class MemoryRepositoryV1(
      * 拒绝 E 提案。
      */
     open suspend fun rejectEProposal(proposalId: Long): Unit = runTransaction {
+        val proposal = dao.getEProposalById(proposalId) ?: return@runTransaction
+        if (proposal.status != MemoryEProposalEntity.STATUS_PENDING) return@runTransaction
         dao.updateEProposalStatus(proposalId, MemoryEProposalEntity.STATUS_REJECTED, System.currentTimeMillis())
+        resolveStaleExperienceSuggestion(proposal, MemoryConstants.ACTOR_USER)
+    }
+
+    private suspend fun resolveStaleExperienceSuggestion(proposal: MemoryEProposalEntity, actor: String) {
+        val task = dao.getPendingMaintenanceTaskByTargetAndType(
+            proposal.ownerType,
+            proposal.ownerId,
+            MemoryMetabolismInspector.TARGET_PROPOSAL,
+            proposal.id.toString(),
+            MemoryMetabolismInspector.TASK_EXPERIENCE_PROPOSAL_STALE,
+        )
+        if (task != null) resolveMaintenanceTask(task.id, "RESOLVED", actor)
+    }
+
+    /**
+     * 沿 supersededBy 链解析卡片当前有效版本；卡片仍为 ACTIVE 时原样返回，链断裂或终点非 ACTIVE 时返回 null。
+     */
+    open suspend fun resolveCurrentCard(cardId: String): MemoryCardEntity? {
+        var card = dao.getCardById(cardId) ?: return null
+        var nextId = card.takeIf { it.status == MemoryConstants.STATUS_SUPERSEDED }?.supersededBy
+        var hops = 0
+        while (nextId != null && hops < 32) {
+            card = dao.getCardById(nextId) ?: return null
+            nextId = card.takeIf { it.status == MemoryConstants.STATUS_SUPERSEDED }?.supersededBy
+            hops++
+        }
+        return card.takeIf { it.status == MemoryConstants.STATUS_ACTIVE }
     }
 
     // --- E 轴查询封装 ---
@@ -3784,7 +4053,7 @@ open class MemoryRepositoryV1(
         return getCurrentExperienceForCard(cardId)
     }
 
-    suspend fun addExperienceCoordinate(
+    open suspend fun addExperienceCoordinate(
         memoryCardId: String,
         ownerType: String,
         ownerId: String,

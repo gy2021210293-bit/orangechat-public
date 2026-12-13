@@ -18,15 +18,18 @@ import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 
 @Dao
 interface MessageNodeDAO {
-    @Query("SELECT * FROM message_node WHERE conversation_id = :conversationId ORDER BY node_index ASC")
+    @Query("SELECT * FROM message_node WHERE conversation_id = :conversationId ORDER BY node_index ASC, id ASC")
     suspend fun getNodesOfConversation(conversationId: String): List<MessageNodeEntity>
 
     /**
      * 只查 id，不查 messages 列，用于计算"哪些node已经不存在了需要删除"，
      * 不会因为某一行 messages 内容过大触发 SQLiteBlobTooBigException。
      */
-    @Query("SELECT id FROM message_node WHERE conversation_id = :conversationId ORDER BY node_index ASC")
+    @Query("SELECT id FROM message_node WHERE conversation_id = :conversationId ORDER BY node_index ASC, id ASC")
     suspend fun getNodeIdsOfConversation(conversationId: String): List<String>
+
+    @Query("SELECT id, node_index AS nodeIndex FROM message_node WHERE conversation_id = :conversationId")
+    suspend fun getNodePositionsOfConversation(conversationId: String): List<MessageNodePosition>
 
     /**
      * 按 id 列表批量查询完整内容，用于对"本轮涉及改动的node"做内容比较（是否需要更新）。
@@ -43,15 +46,27 @@ interface MessageNodeDAO {
     @Query("SELECT COUNT(*) FROM message_node WHERE conversation_id = :conversationId")
     suspend fun getNodeCountOfConversation(conversationId: String): Int
 
+    @Query("SELECT COALESCE(MAX(node_index), -1) + 1 FROM message_node WHERE conversation_id = :conversationId")
+    suspend fun getNextNodeIndex(conversationId: String): Int
+
     @Query(
         "SELECT * FROM message_node WHERE conversation_id = :conversationId " +
-            "ORDER BY node_index ASC LIMIT :limit OFFSET :offset"
+            "ORDER BY node_index ASC, id ASC LIMIT :limit OFFSET :offset"
     )
     suspend fun getNodesOfConversationPaged(
         conversationId: String,
         limit: Int,
         offset: Int
     ): List<MessageNodeEntity>
+
+    @Query(
+        "SELECT id, node_index AS nodeIndex, select_index AS selectIndex FROM message_node " +
+            "WHERE conversation_id = :conversationId ORDER BY node_index ASC, id ASC LIMIT 1 OFFSET :offset"
+    )
+    suspend fun getNodeMetadataAtOffset(conversationId: String, offset: Int): MessageNodeMetadata?
+
+    @Query("SELECT substr(messages, :start, :length) FROM message_node WHERE id = :nodeId")
+    suspend fun getNodeMessagesChunk(nodeId: String, start: Int, length: Int): String?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(nodes: List<MessageNodeEntity>)
@@ -81,6 +96,9 @@ interface MessageNodeDAO {
 
     @RawQuery
     suspend fun getMessageCountPerDayRaw(query: SupportSQLiteQuery): List<MessageDayCount>
+
+    @RawQuery
+    suspend fun getLatestUserMessageTimeRaw(query: SupportSQLiteQuery): String?
 }
 
 data class MessageTokenStats(
@@ -90,7 +108,29 @@ data class MessageTokenStats(
     val cachedTokens: Long = 0,
 )
 
+data class MessageNodePosition(val id: String, val nodeIndex: Int)
+
+data class MessageNodeMetadata(val id: String, val nodeIndex: Int, val selectIndex: Int)
+
 data class MessageDayCount(val day: String, val count: Int)
+
+/** Only timestamps of selected, persisted user chat messages for this assistant. */
+suspend fun MessageNodeDAO.getLatestUserMessageTime(assistantId: String): String? =
+    getLatestUserMessageTimeRaw(SimpleSQLiteQuery(
+        "SELECT MAX(json_extract(CASE WHEN json_valid(mn.messages) THEN mn.messages ELSE '[]' END, " +
+            "'$[' || mn.select_index || '].createdAt')) " +
+            "FROM message_node mn INNER JOIN ConversationEntity c ON c.id = mn.conversation_id " +
+            "WHERE c.assistant_id = ? " +
+            "AND json_extract(CASE WHEN json_valid(mn.messages) THEN mn.messages ELSE '[]' END, " +
+            "'$[' || mn.select_index || '].role') = 'user' " +
+            "AND json_extract(CASE WHEN json_valid(mn.messages) THEN mn.messages ELSE '[]' END, " +
+            "'$[' || mn.select_index || '].metadata.orangechat_event') IS NULL " +
+            "AND COALESCE(json_extract(CASE WHEN json_valid(mn.messages) THEN mn.messages ELSE '[]' END, " +
+            "'$[' || mn.select_index || '].metadata.autonomous_wake_notification'), 0) != 1 " +
+            "AND COALESCE(json_extract(CASE WHEN json_valid(mn.messages) THEN mn.messages ELSE '[]' END, " +
+            "'$[' || mn.select_index || '].metadata.aisay_wake_notification'), 0) != 1",
+        arrayOf(assistantId),
+    ))
 
 // SQLite json_each() 展开 messages JSON 数组，json_extract() 提取 Token 字段并聚合
 private val TOKEN_STATS_SQL = SimpleSQLiteQuery(

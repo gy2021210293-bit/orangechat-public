@@ -31,6 +31,8 @@ data class Assistant(
     val temperature: Float? = null,
     val topP: Float? = null,
     val contextMessageSize: Int = 0,
+    // Legacy serialized setting; automatic tool-result omission is no longer used.
+    val toolResultKeepRecentMessages: Int = 0,
     val streamOutput: Boolean = true,
     val enableMemory: Boolean = false,
     val useGlobalMemory: Boolean = false, // 使用全局共享记忆而非助手隔离记忆
@@ -45,8 +47,10 @@ data class Assistant(
     val customBodies: List<CustomBody> = emptyList(),
     val mcpServers: Set<Uuid> = emptySet(),
     val localTools: List<LocalToolOption> = listOf(LocalToolOption.TimeInfo),
+    val stackChanCompanionEnabled: Boolean = false,
     val imageGenerationSystemPrompt: String = "",
     val workspaceId: Uuid? = null,
+    val workspaceAgentModelId: Uuid? = null,
     val background: String? = null,
     val backgroundOpacity: Float = 1.0f,
     val modeInjectionIds: Set<Uuid> = emptySet(),      // 关联的模式注入 ID
@@ -56,7 +60,7 @@ data class Assistant(
     val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
     val allowSkipReply: Boolean = false,
     val externalMemoryIds: Set<Uuid> = emptySet(),      // 关联的外置记忆库 ID
-    val memoryMode: MemoryMode? = null,                 // 记忆模式：显式配置为准，null 时按旧字段向后兼容
+    val memoryMode: MemoryMode? = null,                 // 保留旧配置的序列化字段；旧模式不再运行
     val autoRecallMemory: Boolean = true,               // Local V1 是否开启自动召回
     val maxAutoRecallCount: Int = 8,                    // Local V1 自动召回最大条数 (默认 8)
     val memoryEmbeddingModelId: Uuid? = null,           // Local V1 向量模型 ID，null 则只使用关键词
@@ -68,15 +72,23 @@ data class Assistant(
     val allowNightlyExperienceConsolidation: Boolean = false, // 允许夜间整理提议经验 (默认随总开关关闭)
     val splitBubbleByLine: Boolean = false,             // 按模型自己写的换行拆分成多个独立气泡
     val splitUserBubbleByLine: Boolean = false,         // 用户消息按换行拆分成多个独立气泡
+    val storyModeEnabled: Boolean = false,
+    val enableSimulatedThought: Boolean = false,        // 允许输出模拟思考链 / 心声念头 (默认关闭)
     val desireSystemEnabled: Boolean = false,           // 是否启用欲望与情感系统 (默认关闭)
+    val autonomousWakeModelId: Uuid? = null,
     val autonomousWakeEnabled: Boolean = false,
     val affectiveEnabled: Boolean = false,
+    val companionEnabled: Boolean = false,
     val affectiveMode: AffectiveMode = AffectiveMode.FRIEND,
     val affectiveJevProviderId: Uuid? = null,
     val affectiveJevUrl: String = "https://openrouter.ai/api/alpha/decisions",
     val affectiveJevApiKey: String = "",
     val affectiveJevModel: String = "typesafe/jev-1.13",
+    // null preserves the credential-based behavior of older settings.
+    val companionUseJev: Boolean? = null,
     val autonomousWakeIntervalHours: Int = 2,
+    val autonomousWakeIntervalMinutes: Int? = null,
+    val autonomousWakeActivityGuide: String? = null,
     val desireActiveSendEnabled: Boolean = true,        // 启用欲望系统时，是否允许主动发消息 (默认允许)
     val desireAllowTools: Boolean = false,              // 已弃用：主动联络工具权限统一由全局 proactiveMessageSetting.allowAllToolsAndPlugins 决定
     // 键不存在时使用系统默认；键存在时（包括空列表）使用自定义结果。
@@ -87,20 +99,33 @@ data class Assistant(
     val desireActiveSendDriveEnabled: Map<String, Boolean> = emptyMap(), // 9 维各自的主动联络开关（空则默认开启）
     val desireActiveSendDriveThresholds: Map<String, Double> = emptyMap(), // 9 维各自的触发阈值（空则使用默认阈值）
     val desireActiveSendPrompts: Map<String, String> = emptyMap(), // 9 维及失联各自的契机提示词（空则使用默认提示词）
+    // 陪伴引擎 · 哨兵系统 (原情感引擎升级)
+    val companionLongingPrompt: String = "",       // 牵挂与想念提示词（空则使用系统默认动态梯度模板）
+    val companionIntimacyPrompt: String = "",      // 成人亲密指导提示词（空则使用系统默认模板）
+    val companionIntimacyActionPrompt: String = "", // 第二阶段动作指导；由用户填写
+    val companionIntimacyNightStartHour: Int = 21, // 亲密夜晚极易触发起始时间（默认 21:00）
+    val companionIntimacyNightEndHour: Int = 4,    // 亲密夜晚极易触发结束时间（默认 04:00）
+    val companionRepairPhase1Prompt: String = "",  // 关系修复·阶段一：冲突在场与情绪接管（空则使用系统默认协议）
+    val companionRepairPhase2Prompt: String = "",  // 关系修复·阶段二：实质解决与主动哄回（空则使用系统默认协议）
+    val companionHeartSharingPrompt: String = "",  // 共情·参与心事提示词 (空则使用系统默认模板)
+    val companionCasualPrompt: String = "",        // 日常调节·闲聊归位提示词 (空则使用系统默认模板)
+    val companionAskOncePrompt: String = "",       // 日常调节·问过即放提示词 (空则使用系统默认模板)
+    val companionInitiateTopicPrompt: String = "", // 日常调节·主动起题提示词 (空则使用系统默认模板)
 ) {
+    val isCompanionEnabled: Boolean
+        get() = companionEnabled || affectiveEnabled
+
+    val usesJevClassifier: Boolean
+        get() = companionUseJev ?: (affectiveJevApiKey.isNotBlank() || affectiveJevProviderId != null)
+
     val effectiveMemoryMode: MemoryMode
-        get() = memoryMode ?: when {
-            enableMemory && externalMemoryIds.isNotEmpty() -> MemoryMode.LEGACY_BOTH
-            externalMemoryIds.isNotEmpty() -> MemoryMode.EXTERNAL
-            enableMemory -> MemoryMode.LEGACY_SIMPLE
-            else -> MemoryMode.OFF
-        }
+        get() = if (memoryMode == MemoryMode.LOCAL_V1) MemoryMode.LOCAL_V1 else MemoryMode.OFF
 
     val isLegacySimpleMemoryEnabled: Boolean
-        get() = effectiveMemoryMode == MemoryMode.LEGACY_SIMPLE || effectiveMemoryMode == MemoryMode.LEGACY_BOTH
+        get() = false
 
     val isExternalMemoryEnabled: Boolean
-        get() = effectiveMemoryMode == MemoryMode.EXTERNAL || effectiveMemoryMode == MemoryMode.LEGACY_BOTH
+        get() = false
 }
 
 @Serializable

@@ -7,8 +7,10 @@
 package me.rerere.rikkahub.data.ai.transformers
 
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceShellStatus
@@ -21,6 +23,7 @@ import me.rerere.workspace.WorkspaceShellStatus
  */
 class WorkspaceReminderTransformer(
     private val workspaceRepository: WorkspaceRepository,
+    private val delegateWrites: Boolean = false,
 ) : InputMessageTransformer {
     override suspend fun transform(
         ctx: TransformerContext,
@@ -31,7 +34,25 @@ class WorkspaceReminderTransformer(
         // 与 ChatService.createWorkspaceToolsIfReady 保持一致: 仅在 shell 就绪时注入
         if (workspace.shellStatus != WorkspaceShellStatus.READY.name) return messages
 
-        val prompt = buildWorkspacePrompt(workspace, ctx.workspaceCwd)
+        val delegateModelAvailable = ctx.assistant.workspaceAgentModelId
+            ?.let(ctx.settings::findModelById)
+            ?.let { ModelAbility.TOOL in it.abilities } == true
+        val prompt = if (delegateWrites && delegateModelAvailable) {
+            val mounts = workspace.storageMountPaths()
+            buildString {
+                append("<workspace>Use workspace_list_files, workspace_search_files, and workspace_read_file to explore directories, search text, and read files directly. ")
+                append("Use workspace_delegate for file edits, shell commands, or multi-step workspace tasks ")
+                append("(provide a short 'title', concrete 'task', optional 'context', or 'task_id' to continue an earlier task). ")
+                append("It waits for completion and returns the result directly so you can respond to the user naturally. ")
+                append("Paths: /workspace (persistent files), /upload (read-only uploaded files), /skills (available skills). ")
+                if (mounts.isNotEmpty()) {
+                    append("Mounted shared directories: ${mounts.joinToString()}. ")
+                }
+                append("Current directory: ${ctx.workspaceCwd ?: "/workspace"}.</workspace>")
+            }
+        } else {
+            buildWorkspacePrompt(workspace, ctx.workspaceCwd)
+        }
 
         // 追加到第一条 system 消息; 若不存在则插入一条
         val systemIndex = messages.indexOfFirst { it.role == MessageRole.SYSTEM }
@@ -45,18 +66,23 @@ class WorkspaceReminderTransformer(
     }
 }
 
-private fun buildWorkspacePrompt(workspace: WorkspaceEntity, cwd: String? = null): String = buildString {
+internal fun buildWorkspacePrompt(workspace: WorkspaceEntity, cwd: String? = null): String = buildString {
     appendLine("<workspace>")
     appendLine("You have access to a persistent Linux workspace named \"${workspace.name}\", running in a sandboxed proot rootfs environment.")
     appendLine("- The workspace files area is mounted at `/workspace`. Use it as your working directory; files written there persist across turns of this conversation.")
     appendLine("- All paths passed to workspace tools must be absolute and inside the Rootfs (for example `/workspace/notes.md`).")
     appendLine("- Available tools:")
-    appendLine("  - `workspace_read_file`: read file contents.")
+    appendLine("  - `workspace_list_files` / `workspace_search_files` / `workspace_read_file`: explore directories, search text, and read files.")
     appendLine("  - `workspace_write_file` / `workspace_edit_file`: create files, or make precise edits to existing files.")
     appendLine("  - `workspace_shell`: run shell commands (the files area is mounted at /workspace).")
     appendLine("- Prefer `workspace_shell` for tasks that standard Unix tools handle well, and prefer `workspace_edit_file` for targeted edits over rewriting whole files.")
     appendLine("- The skills directory is mounted at `/skills`. Each skill is a subdirectory `/skills/<skill-name>/` containing a `SKILL.md` (with `name` and `description` frontmatter) plus any supporting files. Read a skill's `SKILL.md` before using it, and follow its instructions.")
     appendLine("- Files the user uploaded are mounted at `/upload`. Treat `/upload` as READ-ONLY: read uploaded files from `/upload/<file-name>`, but never modify, overwrite, or delete anything there. If you need to change an uploaded file, copy it into `/workspace` first and edit the copy.")
+    val mounts = workspace.storageMountPaths()
+    if (mounts.isNotEmpty()) {
+        appendLine("- Android shared directories are mounted at their original paths: ${mounts.joinToString()}.")
+        appendLine("- Work on these directories only as requested. Avoid creating symbolic or hard links there.")
+    }
     if (!cwd.isNullOrBlank()) {
         appendLine("- Current working directory: `$cwd`. Use this as the default context for file operations and shell commands.")
     }

@@ -124,24 +124,14 @@ fun SettingDisplayMessagePage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text("AI 对我的互动") },
                         supportingContent = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("AI 未传动作或内容时使用这里的默认值")
+                                Text("AI 未指定动作时使用这里的默认值（展示为：AI名字+动作）")
                                 OutlinedTextField(
                                     value = displaySetting.userPatAction,
                                     onValueChange = {
                                         updateDisplaySetting(displaySetting.copy(userPatAction = it))
                                     },
                                     label = { Text("默认动作") },
-                                    placeholder = { Text("例如：戳一戳") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                OutlinedTextField(
-                                    value = displaySetting.userPatSuffix,
-                                    onValueChange = {
-                                        updateDisplaySetting(displaySetting.copy(userPatSuffix = it))
-                                    },
-                                    label = { Text("默认内容") },
-                                    placeholder = { Text("例如：的小脑袋") },
+                                    placeholder = { Text("例如：拍了拍") },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
