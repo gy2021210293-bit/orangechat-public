@@ -109,7 +109,6 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantDesireTemplatesPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantDesireActiveRulesPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantMemoryPage
 import me.rerere.rikkahub.ui.pages.memory.LocalMemoryManagerPage
-import me.rerere.rikkahub.ui.pages.journal.JournalPage
 import me.rerere.rikkahub.ui.pages.journal.DeskCalendarPage
 import me.rerere.rikkahub.ui.pages.diet.DietPage
 import me.rerere.rikkahub.ui.pages.checkin.DailyCheckinPage
@@ -849,24 +848,12 @@ entry<Screen.Extensions> {
                                     conversationId = key.conversationId,
                                     initialDate = key.date,
                                     onBack = { backStack.removeLastOrNull() },
-                                    onOpenJournal = { date, writeWithAi ->
-                                        backStack.add(Screen.Journal(key.conversationId, date, writeWithAi))
-                                    },
                                     onOpenDiet = { date ->
                                         backStack.add(Screen.Diet(key.conversationId, date))
                                     },
                                     onOpenHealth = {
                                         backStack.add(Screen.Health)
                                     },
-                                )
-                            }
-
-                            entry<Screen.Journal> { key ->
-                                JournalPage(
-                                    conversationId = key.conversationId,
-                                    writeWithAi = key.writeWithAi,
-                                    initialDate = key.date,
-                                    onBack = { backStack.removeLastOrNull() },
                                 )
                             }
 
@@ -1114,9 +1101,6 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object ImageGen : Screen
-
-    @Serializable
-    data class Journal(val conversationId: String, val date: String? = null, val writeWithAi: Boolean = false) : Screen
 
     @Serializable
     data class DeskCalendar(val conversationId: String, val date: String? = null) : Screen

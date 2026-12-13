@@ -72,7 +72,7 @@
 ### 9. 朝暮笺、书桌日历与日记
 
 - 朝暮笺：习惯打卡、待办与生活足迹（如洗头、换床单）及连续打卡统计，助手可通过 `get_daily_checkin` 只读查询，不能代为修改。
-- 书桌日历：按日查看事件与日记，支持日历笔记；`DeskCalendarDiaryGenerator` 可生成当日日记。
+- 书桌日历：按日查看事件与日记，支持日历笔记；`DeskCalendarDiaryGenerator` 可生成当日日记。创意灵感来自早期的手账页，现有代码为独立实现。
 - 新增 AI 主动发声（AiSay）页面与系统通知；对话中支持 `jump` 标签跳转到指定会话。
 
 ### 10. StackChan 联动
@@ -159,12 +159,11 @@
 
 | 项目 / 作者 | 用途 | 方式与许可 |
 |------|------|------------|
-| [TangfanOVO/tongye](https://github.com/TangfanOVO/tongye)（同页） | 聊天侧边栏的手账页（`assets/html/tongye`） | 移植其单文件页面，并接入橘瓣的数据与 AI 工具；上游为 AGPL-3.0，随附 `LICENSE` 与素材清单 `NOTICE.md`（含 Fluent Emoji、Phosphor Icons、html-to-image 等第三方素材的各自许可）。 |
-| 内置插件「AI 电台」（`sleep-audio`，作者 Huxley） | 随应用内置的晚安电台、较真电台等节目插件 | 来自 OrangeChat 内置插件，作者署名见其 `manifest.json`；电台的 Studio 页面与相关代码在此基础上继续开发。 |
-| 内置插件「灵动乐坊」（`pocket-melody`，作者 Qi） | ABC 记谱法演奏插件 | 来自 OrangeChat 内置插件；音源与许可见插件目录下的 `SOUND_SOURCES.md`、`licenses/`（Salamander Grand Piano 为 CC-BY 3.0，PipaSet 为 CC-BY 4.0）。 |
+| [TangfanOVO/tongye](https://github.com/TangfanOVO/tongye)（同页） | 书桌日历的创意灵感（早期曾接入其手账页面） | 仅作灵感来源。现在的书桌日历为独立实现，不包含其代码或素材；早期的接入代码已完全移除。 |
+| 内置插件「AI 电台」（`sleep-audio`）与「灵动乐坊」（`pocket-melody`） | 电台节目与 ABC 记谱法演奏插件 | 本项目维护者自己编写（插件清单里的署名 Huxley、Qi 均为同一人）；采样音源见下方 CC-BY 一行，插件目录下有 `SOUND_SOURCES.md`、`licenses/`。 |
 | [abcjs](https://github.com/paulrosen/abcjs) | 插件内的乐谱渲染与播放 | 以压缩文件随插件分发，许可为 MIT。 |
 | [心潮念 xinchao-nian](https://github.com/tianyupaipai-cmd/xinchao-nian) | 自主唤醒里的「念头」、状态转折、冷却与来源衰减等思路 | 仅作设计参考与调研，没有整体引入其代码；具体采用的部分以橘瓣源码为准。 |
-| 留灯（Stack-chan 陪伴状态项目） | Stack-chan 联动中「已递状态」与上下文去重的思路 | 仅作设计参考，没有引入其代码。 |
+| 留灯（Stack-chan 陪伴状态示例页） | Stack-chan 联动中「已递状态」与上下文去重的思路 | 仅作灵感来源；没有公开仓库可链接，也没有引入其代码。 |
 | [iurteaga/menstrual_cycle_analysis](https://github.com/iurteaga/menstrual_cycle_analysis) | 周期预测方法的调研参考（分层生成式概率模型） | 仅作调研参考；周期预测不展示公式或样本。 |
 | [Immich](https://github.com/immich-app/immich)、[Memos](https://github.com/usememos/memos)、[Ente](https://github.com/ente-io/ente) | 图片记忆的检索与附件关联设计原则 | 仅作设计参考，没有引入其代码。 |
 | [RikkaHub](https://github.com/rikkahub/rikkahub) 后续版本 | 应用内图片裁剪（3.1.1）、OpenAI 兼容流式工具调用归并（2.4.8）、工作区与 PRoot 相关能力（2.4.3 至 3.3.0）、Gemini 思考签名兼容等 | 按需局部移植并适配橘瓣的数据库与会话模型；上游为 AGPL-3.0。 |
