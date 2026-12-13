@@ -20,9 +20,9 @@ This repository continues development on top of [OrangeChat](https://github.com/
 
 ## Changes Relative to Upstream OrangeChat
 
-### 1. Desire State & Proactive Interaction
+### 1. Proactive Interaction & Autonomous Wake-ups
 
-- Extends proactive messaging with an independent desire state, scheduling policies, background wake-ups, and activity logs.
+- Extends proactive messaging with independent scheduling policies, background wake-ups, and activity logs.
 - Supports managing an assistant's autonomous items and follow-up thoughts directly in chat, keeping item management separate from wake scheduling.
 - Provides settings and permission controls for proactive messages, background tools, and plugin capabilities.
 
