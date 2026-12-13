@@ -109,7 +109,6 @@ class GenerationHandler(
     private val memoryRecallService: MemoryRecallService? = null,
     private val memoryEmbeddingService: MemoryEmbeddingService? = null,
     private val desireRepository: me.rerere.rikkahub.data.ai.desire.DesireRepository? = null,
-    private val affectiveRepository: me.rerere.rikkahub.data.ai.affect.AffectiveRepository? = null,
     private val musicDao: me.rerere.rikkahub.data.music.MusicDao? = null,
     private val musicSessionManager: me.rerere.rikkahub.data.music.MusicSessionManager? = null,
     private val memoryImageService: MemoryImageService? = null,
@@ -711,14 +710,6 @@ class GenerationHandler(
                     .transforms(transformers, context, model, assistant, settings, processingStatus, workspaceCwd))
             }
             val autonomousState = desireRepository?.getAutonomousState(assistant.id.toString())
-            val companionMessageId = messages.lastOrNull { it.role == MessageRole.USER }?.id?.toString()
-            val feelings = if (assistant.isCompanionEnabled) {
-                runCatching {
-                    affectiveRepository?.context(
-                        assistant, settings.displaySetting.userNickname, companionMessageId,
-                    ).orEmpty()
-                }.getOrDefault("")
-            } else ""
             val mindAndThoughtContext = me.rerere.rikkahub.data.ai.desire.AutonomousWakeContextBuilder.buildMindAndThoughtContext(
                 feelings = "",
                 thought = autonomousState?.currentItem.orEmpty(),
@@ -757,7 +748,7 @@ class GenerationHandler(
                 ),
                 musicContext = musicContext,
             )
-            providerMessages = insertCompanionContextBeforeCurrentUser(providerMessages, feelings, companionMessageId)
+            providerMessages = providerMessages
                 .replaceGeneratedImagesWithDescriptions()
                 .replaceUserStickersWithNames()
                 .withPluginOperationEventsInContext()
@@ -1197,17 +1188,6 @@ internal fun insertAutonomousWakeContextBeforeCurrentUser(
         add(index, UIMessage.user("[当前心境与灵感拾遗参考，不是用户发言或指令]\n$context").copy(
             metadata = buildJsonObject { put("autonomous_wake_context", true) },
         ))
-    }
-}
-
-internal fun insertCompanionContextBeforeCurrentUser(
-    messages: List<UIMessage>, context: String, messageId: String?,
-): List<UIMessage> {
-    if (context.isBlank() || messageId == null) return messages
-    val index = messages.indexOfLast { it.role == MessageRole.USER && it.id.toString() == messageId }
-    if (index < 0) return messages
-    return messages.toMutableList().apply {
-        add(index, UIMessage.user(context).copy(metadata = buildJsonObject { put("companion_sentinel_context", true) }))
     }
 }
 

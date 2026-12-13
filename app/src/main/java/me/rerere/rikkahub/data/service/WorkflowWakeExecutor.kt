@@ -140,7 +140,6 @@ object WorkflowWakeExecutor : KoinComponent {
     private val json: kotlinx.serialization.json.Json by inject()
     private val chatService: ChatService by inject()
     private val desireRepository: DesireRepository by inject()
-    private val affectiveRepository: me.rerere.rikkahub.data.ai.affect.AffectiveRepository by inject()
     private val memoryRepositoryV1: MemoryRepositoryV1 by inject()
     private val memoryRecallService: MemoryRecallService by inject()
     private val autonomousWakeScheduler: me.rerere.rikkahub.data.ai.desire.AutonomousWakeScheduler by inject()
@@ -320,9 +319,7 @@ object WorkflowWakeExecutor : KoinComponent {
             )
             val memoryContext = recalledMemory?.formattedPrompt.orEmpty()
             val userName = userPromptName(settings.displaySetting.userNickname)
-            val companionContext = runCatchingCancellable {
-                affectiveRepository.wakeContext(assistant, settings.displaySetting.userNickname)
-            }.onFailure { Log.w(TAG, "读取陪伴哨兵状态失败", it) }.getOrDefault("")
+            val companionContext = ""
             val intervalOwner = settings.displaySetting.userNickname.trim().ifEmpty { "用户" }
             val thoughtMarker = "⟦autonomous-thought:$runId⟧"
             val wakePrompt = buildString {

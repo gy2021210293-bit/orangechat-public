@@ -14,7 +14,6 @@ import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.rikkahub.data.ai.tools.LocalToolOption
-import me.rerere.rikkahub.data.ai.affect.AffectiveMode
 import kotlin.uuid.Uuid
  
 @Serializable
@@ -77,15 +76,6 @@ data class Assistant(
     val desireSystemEnabled: Boolean = false,           // 是否启用欲望与情感系统 (默认关闭)
     val autonomousWakeModelId: Uuid? = null,
     val autonomousWakeEnabled: Boolean = false,
-    val affectiveEnabled: Boolean = false,
-    val companionEnabled: Boolean = false,
-    val affectiveMode: AffectiveMode = AffectiveMode.FRIEND,
-    val affectiveJevProviderId: Uuid? = null,
-    val affectiveJevUrl: String = "https://openrouter.ai/api/alpha/decisions",
-    val affectiveJevApiKey: String = "",
-    val affectiveJevModel: String = "typesafe/jev-1.13",
-    // null preserves the credential-based behavior of older settings.
-    val companionUseJev: Boolean? = null,
     val autonomousWakeIntervalHours: Int = 2,
     val autonomousWakeIntervalMinutes: Int? = null,
     val autonomousWakeActivityGuide: String? = null,
@@ -99,25 +89,7 @@ data class Assistant(
     val desireActiveSendDriveEnabled: Map<String, Boolean> = emptyMap(), // 9 维各自的主动联络开关（空则默认开启）
     val desireActiveSendDriveThresholds: Map<String, Double> = emptyMap(), // 9 维各自的触发阈值（空则使用默认阈值）
     val desireActiveSendPrompts: Map<String, String> = emptyMap(), // 9 维及失联各自的契机提示词（空则使用默认提示词）
-    // 陪伴引擎 · 哨兵系统 (原情感引擎升级)
-    val companionLongingPrompt: String = "",       // 牵挂与想念提示词（空则使用系统默认动态梯度模板）
-    val companionIntimacyPrompt: String = "",      // 成人亲密指导提示词（空则使用系统默认模板）
-    val companionIntimacyActionPrompt: String = "", // 第二阶段动作指导；由用户填写
-    val companionIntimacyNightStartHour: Int = 21, // 亲密夜晚极易触发起始时间（默认 21:00）
-    val companionIntimacyNightEndHour: Int = 4,    // 亲密夜晚极易触发结束时间（默认 04:00）
-    val companionRepairPhase1Prompt: String = "",  // 关系修复·阶段一：冲突在场与情绪接管（空则使用系统默认协议）
-    val companionRepairPhase2Prompt: String = "",  // 关系修复·阶段二：实质解决与主动哄回（空则使用系统默认协议）
-    val companionHeartSharingPrompt: String = "",  // 共情·参与心事提示词 (空则使用系统默认模板)
-    val companionCasualPrompt: String = "",        // 日常调节·闲聊归位提示词 (空则使用系统默认模板)
-    val companionAskOncePrompt: String = "",       // 日常调节·问过即放提示词 (空则使用系统默认模板)
-    val companionInitiateTopicPrompt: String = "", // 日常调节·主动起题提示词 (空则使用系统默认模板)
 ) {
-    val isCompanionEnabled: Boolean
-        get() = companionEnabled || affectiveEnabled
-
-    val usesJevClassifier: Boolean
-        get() = companionUseJev ?: (affectiveJevApiKey.isNotBlank() || affectiveJevProviderId != null)
-
     val effectiveMemoryMode: MemoryMode
         get() = if (memoryMode == MemoryMode.LOCAL_V1) MemoryMode.LOCAL_V1 else MemoryMode.OFF
 

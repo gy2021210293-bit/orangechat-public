@@ -78,8 +78,6 @@ import me.rerere.rikkahub.data.db.migrations.Migration_60_61
 import me.rerere.rikkahub.data.db.migrations.Migration_61_62
 import me.rerere.rikkahub.data.db.migrations.Migration_62_63
 import me.rerere.rikkahub.data.db.migrations.Migration_63_64
-import me.rerere.rikkahub.data.ai.affect.AffectiveRepository
-import me.rerere.rikkahub.data.ai.affect.JevEventClassifier
 import me.rerere.rikkahub.data.ai.desire.DesireRepository
 import me.rerere.rikkahub.data.memory.v1.MemoryRepositoryV1
 import me.rerere.rikkahub.data.memory.v1.MemoryEmbeddingService
@@ -105,8 +103,6 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 val dataSourceModule = module {
-    single { AffectiveRepository(get(), get()) }
-    single { JevEventClassifier() }
     single {
         SettingsStore(context = get(), scope = get())
     }
@@ -300,7 +296,6 @@ val dataSourceModule = module {
             memoryRecallService = get(),
             memoryEmbeddingService = get(),
             desireRepository = getOrNull(),
-            affectiveRepository = get(),
             musicDao = getOrNull(),
             musicSessionManager = getOrNull(),
             periodRepository = getOrNull(),

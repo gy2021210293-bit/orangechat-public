@@ -104,7 +104,6 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantExtensionsPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantLocalToolPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantMcpPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantAutonomousWakePage
-import me.rerere.rikkahub.ui.pages.assistant.detail.AffectiveEnginePage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantDesireTemplatesPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantDesireActiveRulesPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantMemoryPage
@@ -534,10 +533,6 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.AssistantDesire> { key ->
                                 AssistantAutonomousWakePage(key.id)
-                            }
-
-                            entry<Screen.AssistantAffective> { key ->
-                                AffectiveEnginePage(key.id)
                             }
 
                             entry<Screen.AssistantDesireTemplates> { key ->
@@ -1065,9 +1060,6 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class AssistantDesire(val id: String) : Screen
-
-    @Serializable
-    data class AssistantAffective(val id: String) : Screen
 
     @Serializable
     data class AssistantDesireTemplates(val id: String) : Screen

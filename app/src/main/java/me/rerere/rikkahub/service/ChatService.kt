@@ -203,8 +203,6 @@ class ChatService(
     private val folderRepository: FolderRepository,
     private val toolSurfaceBuilder: me.rerere.rikkahub.data.ai.tools.ToolSurfaceBuilder,
     private val desireRepository: me.rerere.rikkahub.data.ai.desire.DesireRepository? = null,
-    private val affectiveRepository: me.rerere.rikkahub.data.ai.affect.AffectiveRepository? = null,
-    private val jevEventClassifier: me.rerere.rikkahub.data.ai.affect.JevEventClassifier? = null,
     private val desireScheduler: me.rerere.rikkahub.data.ai.desire.DesireScheduler? = null,
     private val autonomousWakeScheduler: me.rerere.rikkahub.data.ai.desire.AutonomousWakeScheduler? = null,
     private val memoryImageService: me.rerere.rikkahub.data.memory.v1.MemoryImageService? = null,
@@ -639,29 +637,6 @@ class ChatService(
                     }
                     messagePersisted = true
                     onMessagePersisted?.invoke(Result.success(Unit))
-                    if (!assistant.storyModeEnabled && assistant.isCompanionEnabled) {
-                        val text = processedContent.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
-                        val receivedAt = System.currentTimeMillis()
-                        val generation = affectiveRepository?.generation(assistant) ?: 0L
-                        withContext(NonCancellable) {
-                            try {
-                                affectiveRepository?.onUserMessage(assistant, userMsgId.toString(), text, receivedAt, generation) {
-                                    if (text.isNotBlank() && assistant.usesJevClassifier) {
-                                        val recentConversation = session.state.value.currentMessages
-                                            .filter { it.id != userMsgId && (it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT) }
-                                            .takeLast(6).mapNotNull { message ->
-                                                message.toText().trim().takeIf { it.isNotEmpty() }
-                                                    ?.let { "${if (message.role == MessageRole.USER) "用户" else "助手"}：$it" }
-                                            }.joinToString("\n")
-                                        runCatching { jevEventClassifier?.classify(settings, assistant, text, recentConversation) }
-                                            .onFailure { Log.w(TAG, "Failed to classify companion event", it) }.getOrNull()
-                                    } else null
-                                }
-                            } catch (e: Exception) {
-                                Log.w(TAG, "Failed to record companion message", e)
-                            }
-                        }
-                    }
                     session.setJob(currentCoroutineContext()[Job])
                     settings to Triple(assistant, processedContent, userMsgId)
                 }
@@ -1266,7 +1241,6 @@ class ChatService(
 
             // session 需要在 runCatching 外声明，以便 .onSuccess 中也能访问 saveMutex
             val session = getOrCreateSession(conversationId)
-            var companionInputId: String? = null
             var roundHasJump = false
 
             runCatching {
@@ -1302,7 +1276,7 @@ class ChatService(
                     } else {
                         it
                     }
-                }.also { companionInputId = it.lastOrNull { message -> message.role == MessageRole.USER }?.id?.toString() },
+                },
                 assistant = assistant,
                 conversationSystemPrompt = conversation.customSystemPrompt,
                 workspaceCwd = conversation.workspaceCwd,
@@ -1432,13 +1406,6 @@ class ChatService(
                 latest
             }
 
-            val lastUserIndex = finalConversation.currentMessages.indexOfLast { it.role == MessageRole.USER }
-            val replyExists = lastUserIndex >= 0 && finalConversation.currentMessages.drop(lastUserIndex + 1)
-                .any { it.role == MessageRole.ASSISTANT && it.toText().isNotBlank() }
-            if (!assistant.storyModeEnabled && replyExists && companionInputId != null) {
-                runCatching { affectiveRepository?.onAssistantReply(assistant, companionInputId) }
-                    .onFailure { Log.w(TAG, "Failed to record companion reply", it) }
-            }
 
             // 自动唤起网易云音乐：扫描刚完成的 assistant 文本中的 orpheus:// scheme
             try {

@@ -45,7 +45,6 @@ import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TRANSLATION_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.LEARNING_MODE_PROMPT
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.ai.affect.JevKeyCipher
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.ExternalMemory
 import me.rerere.rikkahub.data.model.InjectionPosition
@@ -498,7 +497,6 @@ class SettingsStore(
             }.orEmpty().associateBy { it.id }
             preferences[ASSISTANTS] = JsonInstant.encodeToString(settings.assistants.map { assistant ->
                 assistant.copy(
-                    affectiveJevApiKey = JevKeyCipher.encrypt(assistant.affectiveJevApiKey),
                     stackChanCompanionEnabled = savedAssistants[assistant.id]?.stackChanCompanionEnabled
                         ?: assistant.stackChanCompanionEnabled,
                 )

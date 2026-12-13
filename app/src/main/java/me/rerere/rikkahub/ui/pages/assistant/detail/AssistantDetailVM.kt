@@ -162,9 +162,6 @@ class AssistantDetailVM(
 
     fun setCompanionEnabled(id: kotlin.uuid.Uuid, enabled: Boolean) = settingsStore.setAssistantCompanionEnabled(id, enabled)
 
-    fun editCompanionSentinel(id: kotlin.uuid.Uuid, transform: (Assistant) -> Assistant) = viewModelScope.launch {
-        settingsStore.editAssistant(id, transform)
-    }
 
     fun update(assistant: Assistant): kotlinx.coroutines.Job {
         return viewModelScope.launch {

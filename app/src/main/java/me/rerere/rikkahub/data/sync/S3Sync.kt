@@ -127,10 +127,7 @@ class S3Sync(
             addVirtualFileToZip(
                 zipOut = zipOut,
                 name = "settings.json",
-                content = json.encodeToString(settingsStore.settingsFlow.value.copy(assistants =
-                    settingsStore.settingsFlow.value.assistants.map { it.copy(affectiveJevApiKey =
-                        me.rerere.rikkahub.data.ai.affect.JevKeyCipher.encrypt(it.affectiveJevApiKey)) },
-                    stackChanSetting = me.rerere.rikkahub.data.datastore.StackChanSetting()))
+                content = json.encodeToString(settingsStore.settingsFlow.value.copy(stackChanSetting = me.rerere.rikkahub.data.datastore.StackChanSetting()))
             )
 
             // Backup database files

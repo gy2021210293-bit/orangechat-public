@@ -558,9 +558,6 @@ private fun DrawerAppGrid(
                         "sys_desire" -> Triple(HugeIcons.AlarmClock, "主动唤醒") {
                             navController.navigate(Screen.AssistantDesire(settings.assistantId.toString()))
                         }
-                        "sys_affective" -> Triple(HugeIcons.InLove, "陪伴哨兵") {
-                            navController.navigate(Screen.AssistantAffective(settings.assistantId.toString()))
-                        }
                         "sys_memory" -> Triple(HugeIcons.Brain02, "长期记忆") {
                             navController.navigate(Screen.LocalMemoryManager(
                                 ownerType = MemoryConstants.OWNER_TYPE_ASSISTANT,
@@ -616,7 +613,7 @@ private fun DrawerAppGrid(
 private data class DrawerGridEntry(val key: String, val plugin: PluginQuickEntry? = null)
 
 private val DRAWER_SYSTEM_KEYS = listOf(
-    "sys_stackchan", "sys_health", "sys_desire", "sys_affective", "sys_memory", "sys_journal", "sys_diet", "sys_checkin",
+    "sys_stackchan", "sys_health", "sys_desire", "sys_memory", "sys_journal", "sys_diet", "sys_checkin",
     "sys_miniapp", "sys_mcp", "sys_workflows", "sys_workspaces", "sys_music", "sys_radio", "sys_melody", "sys_insight", "sys_together_browse",
 )
 
